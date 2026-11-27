@@ -782,8 +782,12 @@ public abstract class QuicConnectionImpl implements QuicConnection, PacketProces
             // "An endpoint in the closing state sends a packet containing a CONNECTION_CLOSE frame in response to any
             //  incoming packet that it attributes to the connection."
             // "An endpoint SHOULD limit the rate at which it generates packets in the closing state."
-            assert lastConnectionCloseFrameSent != null;
-            closeFramesSendRateLimiter.execute(() -> send(lastConnectionCloseFrameSent, packet.getEncryptionLevel(), NO_RETRANSMIT, false));  // No flush necessary, as this method is called while processing a received packet.
+            if (lastConnectionCloseFrameSent != null) {
+                closeFramesSendRateLimiter.execute(() -> send(lastConnectionCloseFrameSent, packet.getEncryptionLevel(), NO_RETRANSMIT, false));  // No flush necessary, as this method is called while processing a received packet.
+            }
+            else {
+                // When connection was closed silently (idle/handshake timeout), then nothing may be sent.
+            }
         }
     }
 
