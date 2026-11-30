@@ -488,7 +488,7 @@ public class ServerConnectionImpl extends QuicConnectionImpl implements ServerCo
     void increaseAntiAmplificationLimit(int increment) {
         bytesReceived += increment;
         if (! addressValidated) {
-            sender.setAntiAmplificationLimit(3 * (int) bytesReceived);
+            sender.setAntiAmplificationLimit((int) Math.min(3 * bytesReceived, Integer.MAX_VALUE));
         }
     }
 

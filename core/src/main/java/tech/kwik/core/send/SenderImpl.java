@@ -561,7 +561,9 @@ public class SenderImpl implements Sender, CongestionControlEventListener {
     }
 
     public void setAntiAmplificationLimit(int antiAmplificationLimit) {
-        this.antiAmplificationLimit = antiAmplificationLimit;
+        if (antiAmplificationLimit >= 0) {
+            this.antiAmplificationLimit = antiAmplificationLimit;
+        }
     }
 
     public void unsetAntiAmplificationLimit() {

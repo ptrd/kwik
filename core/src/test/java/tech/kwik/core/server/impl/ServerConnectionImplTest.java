@@ -584,6 +584,21 @@ class ServerConnectionImplTest {
         // Then
         verify(connection.getSender(), never()).setAntiAmplificationLimit(anyInt());
     }
+
+    @Test
+    void antiAmplificationLimitShouldNeverBecomeNegativeWhenManyBytesAreReceived() {
+        // Given
+        int datagramSize = 1500;
+        int count = 500_000;  // 750 MB in total; 3 * 750 MB > Integer.MAX_VALUE
+
+        // When
+        for (int i = 0; i < count; i++) {
+            connection.increaseAntiAmplificationLimit(datagramSize);
+        }
+
+        // Then
+        verify(connection.getSender(), never()).setAntiAmplificationLimit(intThat(limit -> limit < 0));
+    }
     //endregion
 
     //region initial packet validation
