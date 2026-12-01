@@ -45,10 +45,7 @@ import tech.kwik.core.QuicConnection;
 import tech.kwik.core.common.EncryptionLevel;
 import tech.kwik.core.crypto.ConnectionSecrets;
 import tech.kwik.core.crypto.CryptoStream;
-import tech.kwik.core.frame.ConnectionCloseFrame;
-import tech.kwik.core.frame.CryptoFrame;
-import tech.kwik.core.frame.FrameProcessor;
-import tech.kwik.core.frame.QuicFrame;
+import tech.kwik.core.frame.*;
 import tech.kwik.core.impl.*;
 import tech.kwik.core.log.Logger;
 import tech.kwik.core.packet.HandshakePacket;
@@ -710,6 +707,94 @@ class ServerConnectionImplTest {
         assertThatThrownBy(() -> connection.setDefaultBidirectionalStreamReceiveBufferSize(10_000_111))
                 // Then
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+    //endregion
+
+    //region path challenge
+    @Test
+    void whenMigrationIsDisabledPathChallengeFromAlternativeAddressShouldNotBeAnswered() throws Exception {
+        // Given
+        // Client uses zero-length connection ID, so absence of connection ID for alternative address cannot prevent sending
+        connection = createServerConnection(tlsServerEngineFactory, null, new byte[0], new byte[8], cid -> {});
+        when(socketManager.getClientAddress()).thenReturn(new InetSocketAddress(InetAddress.getLoopbackAddress(), 6000));
+        InetSocketAddress alternativeAddress = new InetSocketAddress(InetAddress.getLoopbackAddress(), 6001);
+        PacketMetaData metaData = new PacketMetaData(Instant.now(), alternativeAddress, 0, 1200);
+
+        // When
+        PathChallengeFrame pathChallengeFrame = new PathChallengeFrame(Version.getDefault(), new byte[8]);
+        connection.process(pathChallengeFrame, mock(QuicPacket.class), metaData);
+
+        // Then
+        verify(connection.getSender(), never()).sendAlternateAddress(any(QuicFrame.class), any(InetSocketAddress.class), any());
+        verify(connection.getSender(), never()).send(any(QuicFrame.class), any(EncryptionLevel.class), any(Consumer.class));
+    }
+
+    @Test
+    void whenMigrationIsDisabledPathChallengeFromClientAddressShouldBeAnswered() throws Exception {
+        // Given
+        InetSocketAddress clientAddress = new InetSocketAddress(InetAddress.getLoopbackAddress(), 6000);
+        when(socketManager.getClientAddress()).thenReturn(clientAddress);
+        PacketMetaData metaData = new PacketMetaData(Instant.now(), clientAddress, 0, 1200);
+
+        // When
+        PathChallengeFrame pathChallengeFrame = new PathChallengeFrame(Version.getDefault(), new byte[8]);
+        connection.process(pathChallengeFrame, mock(QuicPacket.class), metaData);
+
+        // Then
+        verify(connection.getSender()).send(argThat(frame -> frame instanceof PathResponseFrame), eq(EncryptionLevel.App), any(Consumer.class));
+    }
+
+    @Test
+    void whenMigrationIsEnabledPathChallengeFromAlternativeAddressShouldBeAnsweredOnThatAddress() throws Exception {
+        // Given
+        System.setProperty("tech.kwik.server.connection-migration.enabled", "true");
+        try {
+            // Client uses zero-length connection ID, so absence of connection ID for alternative address cannot prevent sending
+            connection = createServerConnection(tlsServerEngineFactory, null, new byte[0], new byte[8], cid -> {});
+        }
+        finally {
+            System.clearProperty("tech.kwik.server.connection-migration.enabled");
+        }
+        Object pathValidator = new FieldReader(connection, connection.getClass().getDeclaredField("pathValidator")).read();
+        FieldSetter.setField(pathValidator, "sender", connection.getSender());
+        when(socketManager.getClientAddress()).thenReturn(new InetSocketAddress(InetAddress.getLoopbackAddress(), 6000));
+        InetSocketAddress alternativeAddress = new InetSocketAddress(InetAddress.getLoopbackAddress(), 6001);
+        int receivedDatagramSize = 1 + 4 + 9 + 16;
+        PacketMetaData metaData = new PacketMetaData(Instant.now(), alternativeAddress, 0, receivedDatagramSize);
+
+        // When
+        PathChallengeFrame pathChallengeFrame = new PathChallengeFrame(Version.getDefault(), new byte[8]);
+        connection.process(pathChallengeFrame, mock(QuicPacket.class), metaData);
+
+        // Then
+        verify(connection.getSender()).sendAlternateAddress(argThat(frame -> frame instanceof PathResponseFrame), eq(alternativeAddress), argThat(options -> options.doNotPad()));
+    }
+
+    @Test
+    void whenMigrationIsEnabledPathChallengeFromClientAddressShouldBeAnswered() throws Exception {
+        // Given
+        System.setProperty("tech.kwik.server.connection-migration.enabled", "true");
+        try {
+            connection = createServerConnection(tlsServerEngineFactory, null, new byte[0], new byte[8], cid -> {});
+        }
+        finally {
+            System.clearProperty("tech.kwik.server.connection-migration.enabled");
+        }
+        Object pathValidator = new FieldReader(connection, connection.getClass().getDeclaredField("pathValidator")).read();
+        FieldSetter.setField(pathValidator, "sender", connection.getSender());
+        InetSocketAddress clientAddress = new InetSocketAddress(InetAddress.getLoopbackAddress(), 6000);
+        when(socketManager.getClientAddress()).thenReturn(clientAddress);
+        int receivedDatagramSize = 1 + 4 + 9 + 16;
+        PacketMetaData metaData = new PacketMetaData(Instant.now(), clientAddress, 0, receivedDatagramSize);
+
+        // When
+        PathChallengeFrame pathChallengeFrame = new PathChallengeFrame(Version.getDefault(), new byte[8]);
+        connection.process(pathChallengeFrame, mock(QuicPacket.class), metaData);
+
+        // Then
+        // A path response sent with the regular send method is padded to 1200 bytes by the packet assembler.
+        verify(connection.getSender()).send(argThat(frame -> frame instanceof PathResponseFrame), eq(EncryptionLevel.App), any(Consumer.class));
+        verify(connection.getSender(), never()).sendAlternateAddress(any(QuicFrame.class), any(InetSocketAddress.class), any());
     }
     //endregion
 

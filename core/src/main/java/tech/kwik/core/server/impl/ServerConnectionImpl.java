@@ -45,6 +45,7 @@ import tech.kwik.core.log.LogProxy;
 import tech.kwik.core.log.Logger;
 import tech.kwik.core.packet.*;
 import tech.kwik.core.path.PathValidator;
+import tech.kwik.core.send.SendOptions;
 import tech.kwik.core.send.SenderImpl;
 import tech.kwik.core.server.ApplicationProtocolConnectionFactory;
 import tech.kwik.core.server.ApplicationProtocolSettings;
@@ -591,6 +592,35 @@ public class ServerConnectionImpl extends QuicConnectionImpl implements ServerCo
         // https://www.rfc-editor.org/rfc/rfc9000.html#section-19.7
         // " A server MUST treat receipt of a NEW_TOKEN frame as a connection error of type PROTOCOL_VIOLATION."
         immediateCloseWithError(PROTOCOL_VIOLATION.value, "unexpected new token frame");
+    }
+
+    @Override
+    public void process(PathChallengeFrame pathChallengeFrame, QuicPacket packet, PacketMetaData metaData) {
+        // https://www.rfc-editor.org/rfc/rfc9000.html#section-19.17
+        // "The recipient of this frame MUST generate a PATH_RESPONSE frame (...) containing the same Data value."
+        PathResponseFrame response = new PathResponseFrame(quicVersion.getVersion(), pathChallengeFrame.getData());
+
+        if (! connectionMigrationEnabled) {
+            if (getAlternatePath(metaData) == null) {
+                // https://www.rfc-editor.org/rfc/rfc9000.html#section-13.3
+                // "Responses to path validation using PATH_RESPONSE frames are sent just once."
+                send(response, f -> {});
+            }
+            else {
+                // https://www.rfc-editor.org/rfc/rfc9000.html#name-successful-path-validation
+                // "A PATH_RESPONSE frame received on any network path validates the path on which the PATH_CHALLENGE
+                //  was sent."
+                // So to make the address validation fail, no response must be sent.
+            }
+        }
+        else {
+            if (getAlternatePath(metaData) == null) {
+                send(response, f -> {});
+            }
+            else {
+                getSender().sendAlternateAddress(response, metaData.sourceAddress(), SendOptions.noPadding());
+            }
+        }
     }
 
     @Override
