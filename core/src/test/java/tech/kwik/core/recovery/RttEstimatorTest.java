@@ -164,6 +164,22 @@ class RttEstimatorTest {
     }
 
     @Test
+    void negativeAckDelayShouldNotIncreaseRtt() throws Exception {
+        // Given
+        FieldSetter.setField(rttEstimator, rttEstimator.getClass().getDeclaredField("minRtt"), 100);
+        rttEstimator.setMaxAckDelay(25);
+
+        // When
+        Instant start = Instant.now();
+        Instant end = start.plusMillis(100);
+        rttEstimator.addSample(end, start, -1000);
+
+        // Then
+        assertThat(rttEstimator.getLatestRtt()).isEqualTo(100);
+        assertThat(rttEstimator.getSmoothedRtt()).isEqualTo(100);
+    }
+
+    @Test
     void evenWithSmallRttSamplesSmoothedRttShouldNotBecomeLessThenMinRtt() throws Exception {
         for (int i = 0; i < 10; i++) {
             Instant start = Instant.now();

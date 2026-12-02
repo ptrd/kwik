@@ -60,6 +60,9 @@ public class RttEstimator implements RttProvider {
     }
 
     public void addSample(Instant timeReceived, Instant timeSent, int ackDelay) {
+        if (ackDelay < 0) {
+            ackDelay = 0;
+        }
         if (timeReceived.isBefore(timeSent)) {
             // This sometimes happens in the Interop runner; reconsider solution after new sender is implemented.
             log.error("Receiving negative rtt estimate: sent=" + timeSent + ", received=" + timeReceived);
