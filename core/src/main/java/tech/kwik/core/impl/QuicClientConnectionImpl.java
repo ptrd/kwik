@@ -831,6 +831,30 @@ public class QuicClientConnectionImpl extends QuicConnectionImpl implements Quic
     }
 
     @Override
+    public void process(PathChallengeFrame pathChallengeFrame, QuicPacket packet, PacketMetaData metaData) {
+        // https://www.rfc-editor.org/rfc/rfc9000.html#section-19.17
+        // "The recipient of this frame MUST generate a PATH_RESPONSE frame (...) containing the same Data value."
+        PathResponseFrame response = new PathResponseFrame(quicVersion.getVersion(), pathChallengeFrame.getData());
+        // https://www.rfc-editor.org/rfc/rfc9000.html#section-8.2.2
+        // "A PATH_RESPONSE frame MUST be sent on the network path where the PATH_CHALLENGE frame was received."
+        InetSocketAddress alternatePath = getAlternatePath(metaData);
+        if (alternatePath != null) {
+            if (getConnectionIdManager().hasConnectionIdForAddress(alternatePath)) {
+                getSender().sendAlternateAddress(response, alternatePath, SendOptions.getDefault());
+            }
+            else {
+                log.warn("Cannot respond to path challenge, because no connection ID for address " + alternatePath);
+            }
+        }
+        else {
+            // https://www.rfc-editor.org/rfc/rfc9000.html#section-13.3
+            // "Responses to path validation using PATH_RESPONSE frames are sent just once."
+            send(response, f -> {});
+        }
+    }
+
+
+    @Override
     public void process(RetireConnectionIdFrame retireConnectionIdFrame, QuicPacket packet, PacketMetaData metaData) {
         connectionIdManager.process(retireConnectionIdFrame, packet.getDestinationConnectionId());
     }
