@@ -260,7 +260,7 @@ public class AckFrame extends QuicFrame {
      * @return
      */
     public int getAckDelay() {
-        return (ackDelay * delayScale) / 1000;
+        return (int) Math.min((long) ackDelay * delayScale / 1000, Integer.MAX_VALUE);
     }
 
     public void setDelayExponent(int exponent) {

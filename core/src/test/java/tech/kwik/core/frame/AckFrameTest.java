@@ -176,6 +176,37 @@ class AckFrameTest extends FrameTest {
     }
     //endregion
 
+    //region ack delay
+    @Test
+    void ackDelayWithLargeDelayExponentShouldNotOverflow() throws Exception {
+        // Given
+        //                         ackframe largest  delay (2^20, 4-byte varint)  ack-block-count first-ack-range
+        byte[] data = new byte[] { 0x02,    0x00,    (byte) 0x80, 0x10, 0x00, 0x00, 0x00,         0x00 };
+        AckFrame ack = new AckFrame().parse(ByteBuffer.wrap(data), mock(Logger.class));
+
+        // When
+        ack.setDelayExponent(20);  // Largest valid value (RFC 9000, section 18.2)
+
+        // Then
+        // 2^20 * 2^20 microseconds = 1099511627 milliseconds, which fits in an int.
+        assertThat(ack.getAckDelay()).isEqualTo(1099511627);
+    }
+
+    @Test
+    void ackDelayWithMaxEncodedValueAndLargeDelayExponentShouldNotBeNegative() throws Exception {
+        // Given
+        //                         ackframe largest  delay (Integer.MAX_VALUE, 8-byte varint)                             ack-block-count first-ack-range
+        byte[] data = new byte[] { 0x02,    0x00,    (byte) 0xc0, 0x00, 0x00, 0x00, 0x7f, (byte) 0xff, (byte) 0xff, (byte) 0xff, 0x00, 0x00 };
+        AckFrame ack = new AckFrame().parse(ByteBuffer.wrap(data), mock(Logger.class));
+
+        // When
+        ack.setDelayExponent(20);
+
+        // Then
+        assertThat(ack.getAckDelay()).isGreaterThanOrEqualTo(0);
+    }
+    //endregion
+
     //region serialize frame
     @Test
     void checkAckDelayInEncodedFrameIsInMicroSecondsAndTakesAckDelayExponentIntoAccount() throws Exception {
