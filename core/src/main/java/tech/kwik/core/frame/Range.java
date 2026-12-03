@@ -251,23 +251,6 @@ public class Range {
     }
 
     /**
-     * Returns a stream that lists all the numbers in the range greater or equal the given minimum, in descending order.
-     * @return
-     */
-    public Stream<Long> stream(long minimum) {
-        if (minimum > to) {
-            return Stream.empty();
-        }
-        else {
-            if (minimum < from) {
-                minimum = from;
-            }
-            long count = to - minimum + 1;
-            return Stream.generate(new StreamElementGenerator()).limit(count);
-        }
-    }
-
-    /**
      * Returns a stream that lists all the numbers in the range greater or equal the given minimum, and less or equal
      * the given maximum, in descending order.
      * @return
