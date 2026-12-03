@@ -71,7 +71,7 @@ class AckGeneratorTest {
         AckFrame ack = ackGenerator.generateAckForPacket(0).get();
 
         assertThat(ack.getLargestAcknowledged()).isEqualTo(0);
-        assertThat(ack.getAckedPacketNumbers()).containsOnly(0L);
+        assertThat(ack.getAckedPacketNumbers(0, Long.MAX_VALUE)).containsOnly(0L);
     }
 
     @Test
@@ -85,7 +85,7 @@ class AckGeneratorTest {
         AckFrame ack = ackGenerator.generateAckForPacket(0).get();
 
         assertThat(ack.getLargestAcknowledged()).isEqualTo(2);
-        assertThat(ack.getAckedPacketNumbers()).containsOnly(0L, 1L, 2L);
+        assertThat(ack.getAckedPacketNumbers(0, Long.MAX_VALUE)).containsOnly(0L, 1L, 2L);
     }
 
     @Test
@@ -94,7 +94,7 @@ class AckGeneratorTest {
         ackGenerator.packetReceived(new MockPacket(1, 83, EncryptionLevel.Initial));
 
         AckFrame ack1 = ackGenerator.generateAckForPacket(1).get();
-        assertThat(ack1.getAckedPacketNumbers()).containsOnly(0L, 1L);
+        assertThat(ack1.getAckedPacketNumbers(0, Long.MAX_VALUE)).containsOnly(0L, 1L);
 
         ackGenerator.packetReceived(new MockPacket(3, 83, EncryptionLevel.Initial));
         ackGenerator.packetReceived(new MockPacket(5, 83, EncryptionLevel.Initial));
@@ -103,7 +103,7 @@ class AckGeneratorTest {
         AckFrame ack2 = ackGenerator.generateAckForPacket(1).get();
 
         assertThat(ack2.getLargestAcknowledged()).isEqualTo(6);
-        assertThat(ack2.getAckedPacketNumbers()).containsOnly(0L, 1L, 3L, 5L, 6L);
+        assertThat(ack2.getAckedPacketNumbers(0, Long.MAX_VALUE)).containsOnly(0L, 1L, 3L, 5L, 6L);
     }
 
     @Test
@@ -112,7 +112,7 @@ class AckGeneratorTest {
         ackGenerator.packetReceived(new MockPacket(1, 83, EncryptionLevel.Initial));
 
         AckFrame ack1 = ackGenerator.generateAckForPacket(1).get();
-        assertThat(ack1.getAckedPacketNumbers()).containsOnly(0L, 1L);
+        assertThat(ack1.getAckedPacketNumbers(0, Long.MAX_VALUE)).containsOnly(0L, 1L);
 
         ackGenerator.process(new AckFrame(1));
 
@@ -125,7 +125,7 @@ class AckGeneratorTest {
         ackGenerator.packetReceived(new MockPacket(1, 83, EncryptionLevel.Initial));
 
         AckFrame ack1 = ackGenerator.generateAckForPacket(6).get();
-        assertThat(ack1.getAckedPacketNumbers()).containsOnly(0L, 1L);
+        assertThat(ack1.getAckedPacketNumbers(0, Long.MAX_VALUE)).containsOnly(0L, 1L);
 
         ackGenerator.process(new AckFrame(6));  // This acks the ack sent in packet 6 -> ack1
         ackGenerator.packetReceived(new MockPacket(2, 83, EncryptionLevel.Initial));
@@ -133,7 +133,7 @@ class AckGeneratorTest {
         assertThat(ackGenerator.hasAckToSend()).isEqualTo(true);
 
         AckFrame ack2 = ackGenerator.generateAckForPacket(2).get();
-        assertThat(ack2.getAckedPacketNumbers()).containsOnly(2L);
+        assertThat(ack2.getAckedPacketNumbers(0, Long.MAX_VALUE)).containsOnly(2L);
     }
 
     @Test

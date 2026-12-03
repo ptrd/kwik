@@ -44,13 +44,6 @@ class RangeTest {
     }
 
     @Test
-    void streamShouldListAllNumbersInRange() {
-         var range = new Range(3L, 7L);
-
-         assertThat(range.stream().toArray()).isEqualTo(new Long[] { 7L, 6L, 5L, 4L, 3L });
-    }
-
-    @Test
     void streamWithMinAndMaxInsideRangeShouldListNumbersBetweenMinAndMax() {
         var range = new Range(3L, 9L);
 

@@ -243,14 +243,6 @@ public class Range {
     }
 
     /**
-     * Returns a stream that lists all the numbers in the range in descending order (starting with the largest).
-     * @return
-     */
-    public Stream<Long> stream() {
-        return Stream.generate(new StreamElementGenerator()).limit(size());
-    }
-
-    /**
      * Returns a stream that lists all the numbers in the range greater or equal the given minimum, and less or equal
      * the given maximum, in descending order.
      * @return
@@ -267,10 +259,6 @@ public class Range {
     private class StreamElementGenerator implements Supplier<Long> {
 
         private long next;
-
-        StreamElementGenerator() {
-            this(to);
-        }
 
         StreamElementGenerator(long start) {
             next = start;
