@@ -415,6 +415,26 @@ class StreamManagerTest {
     }
 
     @Test
+    void whenMaxStreamsIsZeroClientInitiatedBidirectionalStreamShouldLeadToTransportErrorException() throws Exception {
+        // Given
+        ServerConnectionConfig config = ServerConnectionConfig.builder()
+                .maxOpenPeerInitiatedBidirectionalStreams(0)
+                .maxBidirectionalStreamBufferSize(1_000)
+                .maxConnectionBufferSize(1_000)
+                .build();
+        streamManager = new StreamManager(quicConnection, Role.Server, mock(Logger.class), config, callbackExecutor);
+        streamManager.setFlowController(mock(FlowControl.class));
+        int streamId = 0x00;  // client initiated bidirectional stream
+
+        assertThatThrownBy(() ->
+                // When
+                streamManager.process(new StreamFrame(streamId, new byte[0], false)))
+                // Then
+                .isInstanceOf(TransportError.class)
+                .extracting("errorCode").isEqualTo(STREAM_LIMIT_ERROR);
+    }
+
+    @Test
     void whenStreamIsClosedOneMoreCanBeOpened() throws Exception {
         // Given
         int streamId = 9 * 4 + 1;

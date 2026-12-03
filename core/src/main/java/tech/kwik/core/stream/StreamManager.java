@@ -156,7 +156,7 @@ public class StreamManager {
             initialStreamIdForType = 3;
         }
         int maxStreamId = maxStreams * 4 + initialStreamIdForType;
-        return (maxStreamId > 0)? maxStreamId: Integer.MAX_VALUE;  // < 0 means integer overflow, to "limit" to max int.
+        return (maxStreamId >= 0)? maxStreamId: Integer.MAX_VALUE;  // < 0 means integer overflow, to "limit" to max int.
     }
 
     private void initStreamIds() {
