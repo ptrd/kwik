@@ -18,14 +18,14 @@
  */
 package tech.kwik.core.impl;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import tech.kwik.core.common.EncryptionLevel;
 import tech.kwik.core.frame.PingFrame;
 import tech.kwik.core.send.Sender;
 import tech.kwik.core.test.TestClock;
 import tech.kwik.core.test.TestScheduledExecutor;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.ScheduledExecutorService;
 
@@ -67,6 +67,27 @@ class KeepAliveActorTest {
         clock.fastForward(99000);
         verify(sender, never()).send(argThat(frame -> frame instanceof PingFrame), eq(EncryptionLevel.App));
 
+    }
+
+    @Test
+    void whenPeerIdleTimeoutIsSmallPingIntervalShouldNotBeZero() {
+        // Given
+        TestClock clock = new TestClock();
+        Sender sender = mock(Sender.class);
+        int peerIdleTimeout = 1000;
+        KeepAliveActor keepAliveActor = new KeepAliveActor(clock, new VersionHolder(Version.getDefault()), 300, peerIdleTimeout, sender, new TestScheduledExecutor(clock));
+
+        try {
+            // When
+            clock.fastForward(peerIdleTimeout);
+
+            // Then
+            // With a sensible ping interval (well below the idle timeout, but not 0), only a few pings should be sent within one idle period.
+            verify(sender, atMost(3)).send(argThat(frame -> frame instanceof PingFrame), eq(EncryptionLevel.App));
+        }
+        finally {
+            keepAliveActor.shutdown();
+        }
     }
 
 }

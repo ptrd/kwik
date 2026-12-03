@@ -61,10 +61,20 @@ public class KeepAliveActor {
         this.sender = sender;
         this.scheduler = scheduler;
 
-        started = clock.instant();
-        pingInterval = peerIdleTimeout / 1000 / 2;
+        if (peerIdleTimeout >= 2000) {
+            pingInterval = peerIdleTimeout / 1000 / 2;
+            if (pingInterval < 1) {
+                // Safety net if constants above are changed without checking the math.
+                throw new RuntimeException();
+            }
+            started = clock.instant();
 
-        scheduleNextPing();
+            scheduleNextPing();
+        }
+        else {
+            started = null;
+            pingInterval = Integer.MAX_VALUE;  // effectively disables pinging, because the peer has a very short idle timeout.
+        }
     }
 
     private void ping() {
