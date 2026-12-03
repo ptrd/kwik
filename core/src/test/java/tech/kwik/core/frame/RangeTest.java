@@ -86,6 +86,90 @@ class RangeTest {
     }
 
     @Test
+    void streamWithMinAndMaxInsideRangeShouldListNumbersBetweenMinAndMax() {
+        var range = new Range(3L, 9L);
+
+        assertThat(range.stream(5, 7).toArray()).isEqualTo(new Long[] { 7L, 6L, 5L });
+    }
+
+    @Test
+    void streamWithMinAndMaxOutsideRangeShouldListAllNumbersInRange() {
+        var range = new Range(3L, 7L);
+
+        assertThat(range.stream(1, 10).toArray()).isEqualTo(new Long[] { 7L, 6L, 5L, 4L, 3L });
+    }
+
+    @Test
+    void streamWithMinAndMaxEqualToRangeBoundariesShouldListAllNumbersInRange() {
+        var range = new Range(3L, 7L);
+
+        assertThat(range.stream(3, 7).toArray()).isEqualTo(new Long[] { 7L, 6L, 5L, 4L, 3L });
+    }
+
+    @Test
+    void streamWithMinInsideAndMaxAboveRangeShouldListNumbersFromLargestDownToMin() {
+        var range = new Range(3L, 7L);
+
+        assertThat(range.stream(5, 10).toArray()).isEqualTo(new Long[] { 7L, 6L, 5L });
+    }
+
+    @Test
+    void streamWithMinBelowAndMaxInsideRangeShouldListNumbersFromMaxDownToSmallest() {
+        var range = new Range(3L, 7L);
+
+        assertThat(range.stream(1, 5).toArray()).isEqualTo(new Long[] { 5L, 4L, 3L });
+    }
+
+    @Test
+    void streamWithMinEqualToMaxInsideRangeShouldListSingleNumber() {
+        var range = new Range(3L, 7L);
+
+        assertThat(range.stream(5, 5).toArray()).isEqualTo(new Long[] { 5L });
+    }
+
+    @Test
+    void streamWithMinAndMaxMatchingSmallestShouldListSmallest() {
+        var range = new Range(3L, 7L);
+
+        assertThat(range.stream(3, 3).toArray()).isEqualTo(new Long[] { 3L });
+    }
+
+    @Test
+    void streamWithMinAndMaxMatchingLargestShouldListLargest() {
+        var range = new Range(3L, 7L);
+
+        assertThat(range.stream(7, 7).toArray()).isEqualTo(new Long[] { 7L });
+    }
+
+    @Test
+    void streamWithMinLargerThanRangeAndMaxShouldListNone() {
+        var range = new Range(3L, 7L);
+
+        assertThat(range.stream(8, 10)).isEmpty();
+    }
+
+    @Test
+    void streamWithMaxSmallerThanRangeShouldListNone() {
+        var range = new Range(3L, 7L);
+
+        assertThat(range.stream(0, 2)).isEmpty();
+    }
+
+    @Test
+    void streamWithMinLargerThanMaxShouldListNone() {
+        var range = new Range(3L, 7L);
+
+        assertThat(range.stream(6, 4)).isEmpty();
+    }
+
+    @Test
+    void streamWithMinAndMaxOnEnormousRangeShouldOnlyListNumbersBetweenMinAndMax() {
+        var range = new Range(0L, Long.MAX_VALUE - 1);
+
+        assertThat(range.stream(10, 12).toArray()).isEqualTo(new Long[] { 12L, 11L, 10L });
+    }
+
+    @Test
     void extendEmptyRangeList() {
         var rangeList = createRangeList();
 

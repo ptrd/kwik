@@ -129,7 +129,8 @@ public class LossDetector {
      */
     private List<PacketStatus> determineNewlyAcked(AckFrame ackFrame) {
         long smallestLoggedPacketNumber = packetSentLog.isEmpty() ? Long.MAX_VALUE : packetSentLog.firstKey();
-        return ackFrame.getAckedPacketNumbers(smallestLoggedPacketNumber)
+        long largestLoggedPacketNumber = packetSentLog.isEmpty() ? Long.MIN_VALUE : packetSentLog.lastKey();
+        return ackFrame.getAckedPacketNumbers(smallestLoggedPacketNumber, largestLoggedPacketNumber)
                 .map(pn -> packetSentLog.get(pn))
                 .filter(packetStatus -> packetStatus != null)      // Could be null if the packet was already removed from the log
                 .filter(packetStatus -> !packetStatus.acked())     // Only keep the ones that are not acked yet

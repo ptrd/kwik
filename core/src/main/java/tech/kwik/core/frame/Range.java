@@ -267,9 +267,31 @@ public class Range {
         }
     }
 
+    /**
+     * Returns a stream that lists all the numbers in the range greater or equal the given minimum, and less or equal
+     * the given maximum, in descending order.
+     * @return
+     */
+    public Stream<Long> stream(long minimum, long maximum) {
+        long start = Long.min(maximum, to);
+        long end = Long.max(minimum, from);
+        if (start < end) {
+            return Stream.empty();
+        }
+        return Stream.generate(new StreamElementGenerator(start)).limit(start - end + 1);
+    }
+
     private class StreamElementGenerator implements Supplier<Long> {
 
-        private long next = to;
+        private long next;
+
+        StreamElementGenerator() {
+            this(to);
+        }
+
+        StreamElementGenerator(long start) {
+            next = start;
+        }
 
         @Override
         public Long get() {

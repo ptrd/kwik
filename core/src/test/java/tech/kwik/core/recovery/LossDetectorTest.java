@@ -20,6 +20,7 @@ package tech.kwik.core.recovery;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import tech.kwik.core.cc.CongestionControlEventListener;
 import tech.kwik.core.cc.CongestionController;
 import tech.kwik.core.cc.NewRenoCongestionController;
@@ -39,6 +40,7 @@ import tech.kwik.core.test.TestClock;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -374,6 +376,22 @@ class LossDetectorTest extends RecoveryTests {
         lossDetector.onAckReceived(new AckFrame(15), Instant.now());
 
         assertThat(lossDetector.ackElicitingInFlight()).isFalse();
+    }
+
+    @Test
+    @Timeout(value = 1, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void ackFrameWithEnormousRangeShouldBeProcessedEfficiently() {
+        // Given
+        for (int i = 0; i < 10; i++) {
+            lossDetector.packetSent(createPacket(i), clock.instant(), p -> {});
+        }
+
+        // When
+        AckFrame ackFrame = new AckFrame(new Range(0L, (long) Integer.MAX_VALUE * 1000));
+        lossDetector.onAckReceived(ackFrame, clock.instant());
+
+        // Then
+        assertThat(lossDetector.unAcked()).isEmpty();
     }
     //endregion
 

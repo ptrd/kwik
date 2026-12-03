@@ -341,4 +341,42 @@ class AckFrameTest extends FrameTest {
         assertThat(packetNumbers).containsExactly(7L, 6L, 5L, 3L, 2L, 1L);
     }
     //endregion
+
+    //region get acked packet numbers with minimum and maximum
+    @Test
+    void getAckedPacketNumbersWithMinimumAndMaximumSpanningMultipleRanges() {
+        // Given
+        AckFrame ackFrame = new AckFrame(List.of(new Range(25, 29), new Range(20, 23), new Range(5, 15)));
+
+        // When
+        List<Long> packetNumbers = ackFrame.getAckedPacketNumbers(10, 22).collect(Collectors.toList());
+
+        // Then
+        assertThat(packetNumbers).containsExactly(22L, 21L, 20L, 15L, 14L, 13L, 12L, 11L, 10L);
+    }
+
+    @Test
+    void getAckedPacketNumbersWithMinimumAndMaximumBetweenRanges() {
+        // Given
+        AckFrame ackFrame = new AckFrame(List.of(new Range(10, 12), new Range(1, 3)));
+
+        // When
+        List<Long> packetNumbers = ackFrame.getAckedPacketNumbers(5, 8).collect(Collectors.toList());
+
+        // Then
+        assertThat(packetNumbers).isEmpty();
+    }
+
+    @Test
+    void getAckedPacketNumbersWithMinimumAndMaximumInEnormousRange() {
+        // Given
+        AckFrame ackFrame = new AckFrame(new Range(0L, (long) Integer.MAX_VALUE * 1000));
+
+        // When
+        List<Long> packetNumbers = ackFrame.getAckedPacketNumbers(10, 12).collect(Collectors.toList());
+
+        // Then
+        assertThat(packetNumbers).containsExactly(12L, 11L, 10L);
+    }
+    //endregion
 }

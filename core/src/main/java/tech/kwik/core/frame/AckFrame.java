@@ -217,13 +217,27 @@ public class AckFrame extends QuicFrame {
     }
 
     /**
-     * Returns the acked packet numbers greater or equal the given minimum in reverse sorted order (so the largest first)
-     * @return
+     * Returns the acked packet numbers greater or equal the given minimum, in reverse sorted order (so the largest first).
+     * @param minimum  the smallest packet number to include
+     * @return  stream of acked packet numbers, largest first
      */
     public Stream<Long> getAckedPacketNumbers(long minimum) {
         return acknowledgedRanges.stream()
                 .filter(r -> r.getLargest() >= minimum)
                 .flatMap(r -> r.stream(minimum));
+    }
+
+    /**
+     * Returns the acked packet numbers greater or equal the given minimum and less or equal the given maximum, in
+     * reverse sorted order (so the largest first).
+     * @param minimum  the smallest packet number to include
+     * @param maximum  the largest packet number to include
+     * @return
+     */
+    public Stream<Long> getAckedPacketNumbers(long minimum, long maximum) {
+        return acknowledgedRanges.stream()
+                .filter(r -> r.getLargest() >= minimum)
+                .flatMap(r -> r.stream(minimum, maximum));
     }
 
     /**
