@@ -20,6 +20,7 @@ package tech.kwik.core.ack;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import tech.kwik.core.common.EncryptionLevel;
 import tech.kwik.core.common.PnSpace;
 import tech.kwik.core.frame.AckFrame;
@@ -37,6 +38,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
@@ -132,6 +134,21 @@ class AckGeneratorTest {
 
         AckFrame ack2 = ackGenerator.generateAckForPacket(2).get();
         assertThat(ack2.getAckedPacketNumbers()).containsOnly(2L);
+    }
+
+    @Test
+    @Timeout(value = 1, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void receivedAckWithEnormousRangeShouldBeProcessedEfficiently() {
+        // Given
+        ackGenerator.packetReceived(new MockPacket(0, 83, EncryptionLevel.Initial));
+        ackGenerator.packetReceived(new MockPacket(1, 83, EncryptionLevel.Initial));
+        ackGenerator.generateAckForPacket(9);
+
+        // When
+        ackGenerator.process(new AckFrame(new Range(0L, (long) Integer.MAX_VALUE * 1000)));
+
+        // Then
+        assertThat(ackGenerator.hasAckToSend()).isEqualTo(false);
     }
 
     @Test

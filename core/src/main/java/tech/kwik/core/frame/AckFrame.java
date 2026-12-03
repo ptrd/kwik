@@ -232,7 +232,7 @@ public class AckFrame extends QuicFrame {
      * reverse sorted order (so the largest first).
      * @param minimum  the smallest packet number to include
      * @param maximum  the largest packet number to include
-     * @return
+     * @return  stream of acked packet numbers, largest first
      */
     public Stream<Long> getAckedPacketNumbers(long minimum, long maximum) {
         return acknowledgedRanges.stream()

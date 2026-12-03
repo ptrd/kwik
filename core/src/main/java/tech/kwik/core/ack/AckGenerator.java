@@ -143,8 +143,7 @@ public class AckGenerator {
 
         long min = ackSentWithPacket.firstKey();
         long max = ackSentWithPacket.lastKey();
-        return receivedAck.getAckedPacketNumbers(min)
-                .filter(pn -> pn <= max)
+        return receivedAck.getAckedPacketNumbers(min, max)
                 .filter(pn -> ackSentWithPacket.containsKey(pn))
                 .findFirst();
     }
