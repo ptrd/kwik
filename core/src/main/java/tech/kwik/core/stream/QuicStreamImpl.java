@@ -61,6 +61,9 @@ public class QuicStreamImpl implements QuicStream {
     }
 
     QuicStreamImpl(Version quicVersion, int streamId, Role role, QuicConnectionImpl connection, StreamManager streamManager, FlowControl flowController, Logger log, Integer sendBufferSize) {
+        if (streamId < 0) {
+            throw new IllegalArgumentException("stream id must not be negative: " + streamId);
+        }
         this.quicVersion = quicVersion;
         this.streamId = streamId;
         this.role = role;
