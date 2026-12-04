@@ -685,6 +685,34 @@ class StreamManagerTest {
         // Then
         assertThat(streamManager.createStream(false, 1, TimeUnit.MILLISECONDS)).isNotNull();
     }
+
+    @Test
+    void whenSumOfMaxBidiStreamsIncrementsExceedsIntRangeNewStreamCanBeCreated() throws Exception {
+        // Given
+        streamManager.setInitialMaxStreamsBidi(1);
+        streamManager.process(new MaxStreamsFrame(1L << 30, true));
+
+        // When
+        // Increment (2^30) fits in an int, but total number of available streams (2^31) does not.
+        streamManager.process(new MaxStreamsFrame(1L << 31, true));
+
+        // Then
+        assertThat(streamManager.createStream(true, 1, TimeUnit.MILLISECONDS)).isNotNull();
+    }
+
+    @Test
+    void whenSumOfMaxUniStreamsIncrementsExceedsIntRangeNewStreamCanBeCreated() throws Exception {
+        // Given
+        streamManager.setInitialMaxStreamsUni(1);
+        streamManager.process(new MaxStreamsFrame(1L << 30, false));
+
+        // When
+        // Increment (2^30) fits in an int, but total number of available streams (2^31) does not.
+        streamManager.process(new MaxStreamsFrame(1L << 31, false));
+
+        // Then
+        assertThat(streamManager.createStream(false, 1, TimeUnit.MILLISECONDS)).isNotNull();
+    }
     //endregion
     
     //region flow control

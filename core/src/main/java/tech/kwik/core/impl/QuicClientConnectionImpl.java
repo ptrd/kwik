@@ -545,8 +545,9 @@ public class QuicClientConnectionImpl extends QuicConnectionImpl implements Quic
         catch (InterruptedException e) {
             log.debug("Terminating receiver loop because of interrupt");
         }
-        catch (RuntimeException error) {
-            log.debug("Terminating receiver loop because of error", error);
+        catch (Throwable error) {
+            // Of course, this should never happen. But if it does, there is no point in going on with this connection.
+            log.debug("Terminating receiver loop because of error " + error);
             abortConnection(error);
         }
     }
