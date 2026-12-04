@@ -630,6 +630,11 @@ public class ServerConnectionImpl extends QuicConnectionImpl implements ServerCo
         // When the connection terminates during the handshake, the handshake timer is not needed anymore; cancel it so
         // the connection's scheduler can shut down immediately.
         handshakeTimeoutTask.cancel(false);
+        // Stop path validation (if enabled), so that the path validator's executor thread does not outlive the
+        // connection.
+        if (pathValidator != null) {
+            pathValidator.stop();
+        }
     }
 
     @Override
