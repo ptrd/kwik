@@ -448,7 +448,52 @@ class ServerConnectionImplTest {
         connection.abortConnection(new RuntimeException("injected error"));
 
         // Then
+        SenderImpl sender = (SenderImpl) new FieldReader(connection, connection.getClass().getDeclaredField("sender")).read();
+        ArgumentCaptor<Runnable> postShutdownAction = ArgumentCaptor.forClass(Runnable.class);
+        verify(sender).shutdown(postShutdownAction.capture());
+        when(sender.getStatistics()).thenReturn(mock(SendStatistics.class));
+        postShutdownAction.getValue().run();  // Simulate sender thread executing post shutdown action
         assertThat(closeCallbackIsCalled.get()).isTrue();
+    }
+
+    @Test
+    void whenServerConnectionIsAbortedItShouldBeTerminated() throws Exception {
+        // Given
+        connection = createServerConnection(createTlsServerEngine(), null, new byte[8], new byte[8], cid -> {});
+        SenderImpl sender = (SenderImpl) new FieldReader(connection, connection.getClass().getDeclaredField("sender")).read();
+
+        // When
+        connection.abortConnection(new RuntimeException("injected error"));
+
+        // Then
+        verify(sender).stop();
+        verify(sender).shutdown(any(Runnable.class));
+        assertThat(connection.isClosed()).isTrue();
+    }
+
+    @Test
+    void whenServerConnectionIsAbortedConnectionTerminatedEventShouldIndicateInternalError() throws Exception {
+        // Given
+        connection = createServerConnection(createTlsServerEngine(), null, new byte[8], new byte[8], cid -> {});
+        List<ConnectionTerminatedEvent> events = new CopyOnWriteArrayList<>();
+        connection.setConnectionListener(new ConnectionListener() {
+            @Override
+            public void disconnected(ConnectionTerminatedEvent event) {
+                events.add(event);
+            }
+        });
+
+        // When
+        connection.abortConnection(new RuntimeException("injected error"));
+
+        // Then
+        Instant deadline = Instant.now().plusSeconds(2);
+        while (events.isEmpty() && Instant.now().isBefore(deadline)) {
+            Thread.sleep(10);
+        }
+        assertThat(events).hasSize(1);
+        assertThat(events.get(0).closeReason()).isEqualTo(ConnectionTerminatedEvent.CloseReason.InternalError);
+        assertThat(events.get(0).closedByPeer()).isFalse();
     }
     //endregion
 

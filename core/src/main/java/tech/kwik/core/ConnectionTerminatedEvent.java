@@ -42,7 +42,8 @@ public class ConnectionTerminatedEvent {
         ImmediateClose,
         StatelessReset,
         ConnectionLost,   // not in the RFC, but used in the implementation to indicate that the connection was lost (probes were not answered)
-        HandshakeTimeout  // not in the RFC, used by the server to indicate that the handshake did not complete within the configured time
+        HandshakeTimeout, // not in the RFC, used by the server to indicate that the handshake did not complete within the configured time
+        InternalError     // not in the RFC, used to indicate that the connection was aborted because of an internal error
     }
 
     public ConnectionTerminatedEvent(QuicConnection connection, CloseReason closeReason, boolean closedByPeer, Long transportErrorCode, Long applicationErrorCode, String error) {

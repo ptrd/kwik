@@ -219,7 +219,16 @@ public class ServerConnectionImpl extends QuicConnectionImpl implements ServerCo
     @Override
     public void abortConnection(Throwable error) {
         log.error(this + " aborted due to internal error", error);
-        closeCallback.accept(this);
+        if (connectionState.closingOrDraining()) {
+            // Already on its way to termination, which will also call the close callback.
+            return;
+        }
+        connectionState = Status.Error;
+        emit(new ConnectionTerminatedEvent(this, ConnectionTerminatedEvent.CloseReason.InternalError, false));
+        streamManager.abortAll();
+        sender.stop();
+        // Terminate will (eventually, on the sender thread) call postTerminateHook, which calls the close callback.
+        terminate();
     }
 
     @Override
