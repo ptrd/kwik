@@ -236,5 +236,18 @@ class SendRequestQueueTest {
         // Then
         assertThat(request.get().getSendOptions().doNotPad()).isTrue();
     }
+
+    @Test
+    void whenQueueIsClearedAlternateAddressRequestsAreRemoved() throws Exception {
+        // Given
+        SendRequestQueue sendRequestQueue = new SendRequestQueue(null);
+        sendRequestQueue.addAlternateAddressRequest(new PathChallengeFrame(Version.getDefault(), new byte[8]), TestUtils.getArbitraryLocalAddress(), SendOptions.getDefault());
+
+        // When
+        sendRequestQueue.clear();
+
+        // Then
+        assertThat(sendRequestQueue.hasAlternateAddressRequest()).isFalse();
+    }
     //endregion
 }
