@@ -296,6 +296,10 @@ public class StreamManager {
             // https://www.rfc-editor.org/rfc/rfc9000.html#name-receiving-stream-states
             // "Before a stream is created, all streams of the same type with lower-numbered stream IDs MUST be created."
             for (int streamId = nextStreamId; streamId <= requestedStreamId; streamId += 4) {
+                if (streamId < 0) {
+                    // Integer overflow, but still: all requested streams have been created.
+                    break;
+                }
                 QuicStreamImpl stream = new QuicStreamImpl(quicVersion, streamId, role, connection, this, flowController, log);
                 streams.put(streamId, stream);
                 callbackExecutor.submit(() -> peerInitiatedStreamCallback.accept(stream));

@@ -560,6 +560,29 @@ class StreamManagerTest {
                 streamManager.process(new StreamFrame(streamId + 12, new byte[0], false))
         ).isInstanceOf(TransportError.class);
     }
+
+    @Test
+    void creatingPeerInitiatedStreamWithLargestPossibleStreamIdShouldCreateExactlyOneStream() throws Exception {
+        // Given
+        ServerConnectionConfig config = ServerConnectionConfig.builder()
+                .maxOpenPeerInitiatedBidirectionalStreams(Integer.MAX_VALUE)
+                .maxBidirectionalStreamBufferSize(1_000)
+                .maxConnectionBufferSize(1_000)
+                .build();
+        streamManager = new StreamManager(quicConnection, Role.Client, mock(Logger.class), config, callbackExecutor);
+        streamManager.setFlowController(mock(FlowControl.class));
+        int largestServerInitiatedBidiStreamId = Integer.MAX_VALUE - 2;  // 0x7ffffffd, server initiated bidirectional
+        // Pretend all lower peer initiated bidirectional streams have already been created
+        Field nextStreamIdField = StreamManager.class.getDeclaredField("nextPeerInitiatedBidirectionalStreamId");
+        nextStreamIdField.setAccessible(true);
+        nextStreamIdField.set(streamManager, largestServerInitiatedBidiStreamId);
+
+        // When
+        streamManager.process(new StreamFrame(largestServerInitiatedBidiStreamId, new byte[0], false));
+
+        // Then
+        assertThat(streamManager.openStreamCount()).isEqualTo(1);
+    }
     //endregion
 
     //region max streams
