@@ -472,19 +472,27 @@ public class StreamManager {
         if (frame.isAppliesToBidirectional()) {
             assert maxStreamsAcceptedByPeerBidi != null;  // Should already been set during connection setup (from transport parameters).
             if (frame.getMaxStreams() > maxStreamsAcceptedByPeerBidi) {
-                int increment = (int) (frame.getMaxStreams() - maxStreamsAcceptedByPeerBidi);
+                long increment = frame.getMaxStreams() - maxStreamsAcceptedByPeerBidi;
+                if (increment > Integer.MAX_VALUE) {
+                    log.error("Peer max streams bidirectional is larger than supported; limiting to " + Integer.MAX_VALUE);
+                    increment = Integer.MAX_VALUE;
+                }
                 log.debug("increased max bidirectional streams with " + increment + " to " + frame.getMaxStreams());
                 maxStreamsAcceptedByPeerBidi = frame.getMaxStreams();
-                openBidirectionalStreams.release(increment);
+                openBidirectionalStreams.release((int) increment);
             }
         }
         else {
             assert maxStreamsAcceptedByPeerUni != null;  // Should already been set during connection setup (from transport parameters).
             if (frame.getMaxStreams() > maxStreamsAcceptedByPeerUni) {
-                int increment = (int) (frame.getMaxStreams() - maxStreamsAcceptedByPeerUni);
+                long increment = frame.getMaxStreams() - maxStreamsAcceptedByPeerUni;
+                if (increment > Integer.MAX_VALUE) {
+                    log.error("Peer max streams unidirectional is larger than supported; limiting to " + Integer.MAX_VALUE);
+                    increment = Integer.MAX_VALUE;
+                } 
                 log.debug("increased max unidirectional streams with " + increment + " to " + frame.getMaxStreams());
                 maxStreamsAcceptedByPeerUni = frame.getMaxStreams();
-                openUnidirectionalStreams.release(increment);
+                openUnidirectionalStreams.release((int) increment);
             }
         }
     }

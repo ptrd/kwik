@@ -633,6 +633,58 @@ class StreamManagerTest {
 
         assertThat(streamManager.getMaxUnidirectionalStreams()).isEqualTo(10);
     }
+
+    @Test
+    void whenMaxBidiStreamsIncrementIsMultipleOf2pow32NewStreamCanBeCreated() throws Exception {
+        // Given
+        streamManager.setInitialMaxStreamsBidi(1);
+        streamManager.createStream(true);
+
+        // When
+        streamManager.process(new MaxStreamsFrame(1 + (1L << 32), true));
+
+        // Then
+        assertThat(streamManager.createStream(true, 1, TimeUnit.MILLISECONDS)).isNotNull();
+    }
+
+    @Test
+    void whenMaxUniStreamsIncrementIsMultipleOf2pow32NewStreamCanBeCreated() throws Exception {
+        // Given
+        streamManager.setInitialMaxStreamsUni(1);
+        streamManager.createStream(false);
+
+        // When
+        streamManager.process(new MaxStreamsFrame(1 + (1L << 32), false));
+
+        // Then
+        assertThat(streamManager.createStream(false, 1, TimeUnit.MILLISECONDS)).isNotNull();
+    }
+
+    @Test
+    void whenMaxBidiStreamsIncrementExceedsIntRangeNewStreamCanBeCreated() throws Exception {
+        // Given
+        streamManager.setInitialMaxStreamsBidi(1);
+        streamManager.createStream(true);
+
+        // When
+        streamManager.process(new MaxStreamsFrame(1 + (1L << 31), true));
+
+        // Then
+        assertThat(streamManager.createStream(true, 1, TimeUnit.MILLISECONDS)).isNotNull();
+    }
+
+    @Test
+    void whenMaxUniStreamsIncrementExceedsIntRangeNewStreamCanBeCreated() throws Exception {
+        // Given
+        streamManager.setInitialMaxStreamsUni(1);
+        streamManager.createStream(false);
+
+        // When
+        streamManager.process(new MaxStreamsFrame(1 + (1L << 31), false));
+
+        // Then
+        assertThat(streamManager.createStream(false, 1, TimeUnit.MILLISECONDS)).isNotNull();
+    }
     //endregion
     
     //region flow control
