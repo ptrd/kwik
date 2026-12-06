@@ -50,6 +50,11 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Random;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -527,6 +532,69 @@ class CryptoStreamTest {
 
         // Then
         assertThat(cryptoStream.getTlsMessages()).isNotEmpty();
+    }
+    //endregion
+
+    //region concurrent writing and sending
+    @Test
+    void writingWhileSenderThreadIsSendingShouldDeliverAllDataContiguously() throws Exception {
+        // Given
+        int flights = 100_000;
+        byte[][] messages = { new byte[608], new byte[80], new byte[36] };
+        long expected = 724L * flights;
+
+        BlockingQueue<Function<Integer, QuicFrame>> queuedSendFunctions = new LinkedBlockingQueue<>();
+        Sender queueingSender = mock(Sender.class, withSettings().stubOnly());
+        doAnswer(invocation -> {
+            queuedSendFunctions.add(invocation.getArgument(0));
+            return null;
+        }).when(queueingSender).send(any(Function.class), anyInt(), any(EncryptionLevel.class), any(Consumer.class));
+        CryptoStream stream = new CryptoStream(new VersionHolder(QUIC_VERSION), EncryptionLevel.Handshake,
+                Role.Client, mock(TlsEngine.class), mock(Logger.class), queueingSender);
+
+        AtomicLong consumed = new AtomicLong();
+        FutureTask<Void> senderTask = new FutureTask<>(() -> {
+            while (consumed.get() < expected) {
+                Function<Integer, QuicFrame> sendFunction = queuedSendFunctions.poll(3, TimeUnit.SECONDS);
+                if (sendFunction == null) {
+                    throw new AssertionError("Sender stalled after " + consumed.get() + " bytes");
+                }
+                CryptoFrame frame;
+                try {
+                    frame = (CryptoFrame) sendFunction.apply(1200);
+                }
+                catch (RuntimeException e) {
+                    throw new AssertionError("Send function threw exception after " + consumed.get() + " bytes", e);
+                }
+                if (frame != null) {
+                    assertThat(frame.getOffset()).as("offset of next frame").isEqualTo(consumed.get());
+                    consumed.addAndGet(frame.getLength());
+                }
+            }
+            return null;
+        });
+        Thread senderThread = new Thread(senderTask, "crypto-sender");
+        senderThread.setDaemon(true);
+        senderThread.start();
+
+        // When
+        long written = 0;
+        for (int flight = 0; flight < flights && !senderTask.isDone(); flight++) {
+            for (byte[] message : messages) {
+                while (written - consumed.get() > 1200 && !senderTask.isDone()) {
+                    Thread.onSpinWait();
+                }
+                if (senderTask.isDone()) {
+                    break;
+                }
+                stream.write(message);
+                written += message.length;
+            }
+        }
+
+        // Then
+        assertThatCode(() -> senderTask.get(10, TimeUnit.SECONDS)).doesNotThrowAnyException();
+        assertThat(consumed.get()).isEqualTo(expected);
     }
     //endregion
 
