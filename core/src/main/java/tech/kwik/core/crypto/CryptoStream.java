@@ -308,9 +308,10 @@ public class CryptoStream {
         byte[] frameData = new byte[bytesToSend];
         int frameDataOffset = 0;
         while (frameDataOffset < bytesToSend) {
-            int bytesToCopy = Integer.min(bytesToSend - frameDataOffset, dataToSend.get(0).remaining());
-            dataToSend.get(0).get(frameData, frameDataOffset, bytesToCopy);
-            if (dataToSend.get(0).remaining() == 0) {
+            ByteBuffer firstDataBuffer = dataToSend.get(0);
+            int bytesToCopy = Integer.min(bytesToSend - frameDataOffset, firstDataBuffer.remaining());
+            firstDataBuffer.get(frameData, frameDataOffset, bytesToCopy);
+            if (firstDataBuffer.remaining() == 0) {
                 dataToSend.remove(0);
             }
             frameDataOffset += bytesToCopy;
