@@ -45,6 +45,8 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.stream.Collectors;
 
 import static tech.kwik.core.QuicConstants.TransportErrorCode.CRYPTO_BUFFER_EXCEEDED;
@@ -68,7 +70,7 @@ public class CryptoStream {
     private final List<HandshakeMessage> messagesSent;
     private final List<HandshakeMessage> bufferedMessages;
     private final TlsMessageParser tlsMessageParser;
-    private final List<ByteBuffer> dataToSend;
+    private final Queue<ByteBuffer> dataToSend;
     private final int maxMessageSize;
     private volatile int dataToSendOffset;
     private volatile int sendStreamSize;
@@ -94,7 +96,7 @@ public class CryptoStream {
         messagesSent = new ArrayList<>();
         bufferedMessages = new ArrayList<>();
         tlsMessageParser = new TlsMessageParser(this::quicExtensionsParser);
-        dataToSend = new ArrayList<>();
+        dataToSend = new ConcurrentLinkedQueue<>();
         maxMessageSize = determineMaxMessageSize(role, encryptionLevel);
         // Complete messages are read as soon as they are available, so the contiguous data never exceeds one message
         // (including its 4-byte header), while out-of-order data is limited by the maximum stream gap.
@@ -308,11 +310,11 @@ public class CryptoStream {
         byte[] frameData = new byte[bytesToSend];
         int frameDataOffset = 0;
         while (frameDataOffset < bytesToSend) {
-            ByteBuffer firstDataBuffer = dataToSend.get(0);
+            ByteBuffer firstDataBuffer = dataToSend.peek();
             int bytesToCopy = Integer.min(bytesToSend - frameDataOffset, firstDataBuffer.remaining());
             firstDataBuffer.get(frameData, frameDataOffset, bytesToCopy);
             if (firstDataBuffer.remaining() == 0) {
-                dataToSend.remove(0);
+                dataToSend.poll();
             }
             frameDataOffset += bytesToCopy;
         }
