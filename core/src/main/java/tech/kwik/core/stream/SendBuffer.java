@@ -47,7 +47,6 @@ public class SendBuffer {
     // is appended after the end of stream marker. Readers only take it to signal notFull.
     private final ReentrantLock appendLock;
     private final Condition notFull;
-    private volatile Thread blockingWriterThread;
     // Indicates the stream is reset or aborted, so a write that has not completed yet must fail.
     private volatile boolean writerInterrupted;
     // Indicates the end of stream marker has been added, so no more data can be added.
@@ -103,22 +102,9 @@ public class SendBuffer {
 
     private void waitForBufferSpace(int len) throws InterruptedException {
         assert appendLock.isHeldByCurrentThread();
-        // The blocking writer must be registered before writerInterrupted is checked: interruptBlockedWriter sets the
-        // flag before reading the blocking writer, so either this thread sees the flag, or it will be interrupted.
-        blockingWriterThread = Thread.currentThread();
-        try {
-            while (maxBufferSize - bufferedBytes.get() < len && !closed && !writerInterrupted) {
-                // Might throw InterruptedException, must be handled by caller
-                notFull.await();
-            }
-            if (Thread.currentThread().isInterrupted()) {
-                // When an interrupt races with a signal, await() can return normally with the interrupt status set
-                // (instead of throwing InterruptedException); the interrupted write must not complete.
-                throw new InterruptedException();
-            }
-        }
-        finally {
-            blockingWriterThread = null;
+        while (maxBufferSize - bufferedBytes.get() < len && !closed && !writerInterrupted) {
+            // Might throw InterruptedException, must be handled by caller
+            notFull.await();
         }
     }
 
@@ -219,13 +205,16 @@ public class SendBuffer {
     }
 
     /**
-     * Interrupts the writer that is waiting for buffer space and lets any write that has not completed yet fail.
+     * Wakes up the writer that is waiting for buffer space and lets any write that has not completed yet fail.
      */
     public void interruptBlockedWriter() {
-        writerInterrupted = true;
-        Thread blocking = blockingWriterThread;
-        if (blocking != null) {
-            blocking.interrupt();
+        appendLock.lock();
+        try {
+            writerInterrupted = true;
+            notFull.signalAll();
+        }
+        finally {
+            appendLock.unlock();
         }
     }
 

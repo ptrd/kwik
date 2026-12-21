@@ -1121,6 +1121,67 @@ class QuicStreamImplTest {
                 .isInstanceOf(InterruptedIOException.class)
                 .hasMessageContaining("reset");
     }
+
+    @Test
+    void whenBlockedWriteFailsBecauseOfResetNextBlockingWriteOfSameThreadOnOtherStreamShouldNotFail() throws Exception {
+        // Given two streams with a full send buffer
+        int sendBufferSize = 100;
+        QuicStreamImpl stream = new QuicStreamImpl(Version.getDefault(), 0, role, connection, streamManager,
+                new FlowControl(Role.Client, 9999, 9999, 9999, 9999), logger, sendBufferSize);
+        stream.getOutputStream().write(new byte[sendBufferSize]);
+        Function<Integer, QuicFrame> sendFunction = captureSendFunction(connection);
+        QuicStreamImpl otherStream = new QuicStreamImpl(Version.getDefault(), 4, role, connection, streamManager,
+                new FlowControl(Role.Client, 9999, 9999, 9999, 9999), logger, sendBufferSize);
+        otherStream.getOutputStream().write(new byte[sendBufferSize]);
+        Function<Integer, QuicFrame> otherSendFunction = captureSendFunction(connection);
+
+        AtomicReference<Exception> firstWriteException = new AtomicReference<>();
+        AtomicReference<Exception> secondWriteException = new AtomicReference<>();
+        CountDownLatch firstWriteFinished = new CountDownLatch(1);
+        CountDownLatch secondWriteFinished = new CountDownLatch(1);
+        Thread writer = new Thread(() -> {
+            try {
+                stream.getOutputStream().write(new byte[10]);
+            }
+            catch (IOException e) {
+                firstWriteException.set(e);
+            }
+            firstWriteFinished.countDown();
+            try {
+                otherStream.getOutputStream().write(new byte[10]);
+            }
+            catch (IOException e) {
+                secondWriteException.set(e);
+            }
+            secondWriteFinished.countDown();
+        });
+        writer.start();
+        waitUntilWaiting(writer);
+
+        // When buffer space is freed by sending and the stream is reset, both before the writer has resumed
+        ReentrantLock appendLock = getSendBufferAppendLock(stream);
+        appendLock.lock();
+        try {
+            sendFunction.apply(1500);
+            stream.resetStream(9);
+        }
+        finally {
+            appendLock.unlock();
+        }
+        assertThat(firstWriteFinished.await(1, TimeUnit.SECONDS)).isTrue();
+        assertThat(firstWriteException.get()).isInstanceOf(InterruptedIOException.class);
+
+        // Then the write on the other stream blocks until there is buffer space, instead of failing
+        Instant deadline = Instant.now().plusSeconds(1);
+        while (writer.getState() != Thread.State.WAITING && secondWriteFinished.getCount() > 0 && Instant.now().isBefore(deadline)) {
+            Thread.sleep(1);
+        }
+        assertThat(secondWriteException.get()).isNull();
+        assertThat(writer.getState()).isEqualTo(Thread.State.WAITING);
+        otherSendFunction.apply(1500);
+        assertThat(secondWriteFinished.await(1, TimeUnit.SECONDS)).isTrue();
+        assertThat(secondWriteException.get()).isNull();
+    }
     //endregion
 
     //region output reliable reset (RESET_STREAM_AT)
