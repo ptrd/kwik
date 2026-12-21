@@ -1119,6 +1119,30 @@ class QuicStreamImplTest {
                 .isInstanceOf(InterruptedIOException.class)
                 .hasMessageContaining("reset");
     }
+
+    @Test
+    void whenResetFrameIsSentFlowControlShouldBeStopped() throws Exception {
+        // Given
+        FlowControl flowControl = mock(FlowControl.class);
+        when(flowControl.getFlowControlLimit(any(QuicStream.class))).thenReturn(9999L);
+        when(flowControl.increaseFlowControlLimit(any(QuicStream.class), anyLong())).thenAnswer(invocation -> invocation.getArgument(1));
+        quicStream = new QuicStreamImpl(0, role, connection, streamManager, flowControl, logger);
+        quicStream.getOutputStream().write(new byte[100]);
+        captureSendFunction(connection).apply(1500);
+
+        // When
+        quicStream.resetStream(9);
+
+        // Then: the sender thread may still be sending a stream frame, so flow control must remain active
+        verify(flowControl, never()).unregister(any(QuicStream.class));
+
+        // When the reset frame is sent
+        assertThat(captureSendFunction(connection).apply(100)).isInstanceOf(ResetStreamFrame.class);
+
+        // Then flow control is released
+        verify(flowControl).unregister(any(QuicStream.class));
+        verify(flowControl).streamClosed(any(QuicStream.class));
+    }
     //endregion
 
     //region output reliable reset (RESET_STREAM_AT)
