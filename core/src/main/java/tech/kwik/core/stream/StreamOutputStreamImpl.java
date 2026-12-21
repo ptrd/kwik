@@ -175,6 +175,10 @@ class StreamOutputStreamImpl extends StreamOutputStream implements FlowControlUp
         sendRequestsQueued.decrementAndGet();
 
         checkReliableResetCompleted();
+        if (reliableResetCompleted) {
+            // A write racing with the reset can still append after the buffer was cleared; that data is never sent.
+            sendBuffer.clear();
+        }
 
         StreamFrame streamFrame = null;
         if (retransmitBuffer.hasDataToRetransmit()) {
@@ -182,7 +186,7 @@ class StreamOutputStreamImpl extends StreamOutputStream implements FlowControlUp
             quicStream.log.recovery("Retransmitted lost stream frame " + streamFrame);
             assert (streamFrame != null);
         }
-        else if (sendBuffer.hasData()) {
+        else if (!reliableResetCompleted && sendBuffer.hasData()) {
             long flowControlLimit = flowController.getFlowControlLimit(quicStream);
             assert (flowControlLimit >= currentOffset);
 
@@ -378,6 +382,7 @@ class StreamOutputStreamImpl extends StreamOutputStream implements FlowControlUp
         resetLock.lock();
         try {
             if (!closed && !reset) {
+                interruptBlockingThread();
                 resetErrorCode = errorCode;
                 reliableResetSize = reliableSize;
                 reset = true;
@@ -385,7 +390,6 @@ class StreamOutputStreamImpl extends StreamOutputStream implements FlowControlUp
                 quicStream.connection.send(this::createResetStreamAtFrame, ResetStreamAtFrame.getMaximumFrameSize(quicStream.streamId, errorCode), App, this::retransmitResetFrame, true);
                 // Data up to the reliable size must still be sent; queue a send request in case none is pending.
                 scheduleSendStreamFrameRequest(true); // Necessary to ensure checkReliableResetCompleted is called after reset.
-                interruptBlockingThread();
             }
         }
         finally {
