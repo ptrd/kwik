@@ -253,7 +253,7 @@ class StreamInputStreamImpl extends StreamInputStream {
     private void retransmitStopInput(QuicFrame lostFrame) {
         assert (lostFrame instanceof StopSendingFrame);
 
-        if (!receiveBuffer.allDataReceived()) {
+        if (finalSize < 0) {
             quicStream.connection.send(lostFrame, this::retransmitStopInput);
         }
     }

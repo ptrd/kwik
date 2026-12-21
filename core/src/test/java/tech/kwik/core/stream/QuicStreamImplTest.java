@@ -571,6 +571,40 @@ class QuicStreamImplTest {
     }
 
     @Test
+    void lostStopSendingFrameShouldBeRetransmitted() throws Exception {
+        // Given
+        quicStream.abortReading(9);
+        ArgumentCaptor<QuicFrame> sentFrameCaptor = ArgumentCaptor.forClass(QuicFrame.class);
+        ArgumentCaptor<Consumer> lostFrameCallbackCaptor = ArgumentCaptor.forClass(Consumer.class);
+        verify(connection).send(sentFrameCaptor.capture(), lostFrameCallbackCaptor.capture(), anyBoolean());
+        QuicFrame stopSendingFrame = sentFrameCaptor.getValue();
+        clearInvocations(connection);
+
+        // When the recovery manager determines that the frame is lost, it will call the lost-frame-callback with the lost frame as argument
+        lostFrameCallbackCaptor.getValue().accept(stopSendingFrame);
+
+        // Then
+        verify(connection).send(argThat(f -> f == stopSendingFrame), any(Consumer.class));
+    }
+
+    @Test
+    void whenPeerHasResetStreamLostStopSendingFrameShouldNotBeRetransmitted() throws Exception {
+        // Given
+        quicStream.abortReading(9);
+        ArgumentCaptor<QuicFrame> sentFrameCaptor = ArgumentCaptor.forClass(QuicFrame.class);
+        ArgumentCaptor<Consumer> lostFrameCallbackCaptor = ArgumentCaptor.forClass(Consumer.class);
+        verify(connection).send(sentFrameCaptor.capture(), lostFrameCallbackCaptor.capture(), anyBoolean());
+        clearInvocations(connection);
+        quicStream.terminateStream(9, 0);
+
+        // When
+        lostFrameCallbackCaptor.getValue().accept(sentFrameCaptor.getValue());
+
+        // Then
+        verify(connection, never()).send(any(QuicFrame.class), any(Consumer.class));
+    }
+
+    @Test
     void afterAbortReadingInputForUnidirectionStreamStreamShouldBeClosed() throws Exception {
         // Given
         int streamId = 0x03;  // server initiated unidirectional
