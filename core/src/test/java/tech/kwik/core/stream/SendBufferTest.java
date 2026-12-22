@@ -19,12 +19,15 @@
 package tech.kwik.core.stream;
 
 import org.junit.jupiter.api.Test;
+import tech.kwik.core.test.FieldReader;
 
 import java.io.IOException;
 import java.time.Instant;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -132,6 +135,46 @@ class SendBufferTest {
         writer.interrupt();
         assertThat(writerStillBlocked).isFalse();
         assertThat(thrownException.get()).isInstanceOf(InterruptedException.class);
+    }
+
+    @Test
+    void whenBlockedWriterIsInterruptedRightAfterBufferSpaceIsFreedWriterThreadShouldNotRemainInterrupted() throws Exception {
+        // Given a full buffer and a writer blocked on it
+        int bufferSize = 100;
+        SendBuffer sendBuffer = new SendBuffer(bufferSize);
+        sendBuffer.write(new byte[bufferSize], 0, bufferSize);
+        ReentrantLock appendLock = (ReentrantLock) new FieldReader(sendBuffer, "appendLock").read();
+
+        AtomicReference<Exception> thrownException = new AtomicReference<>();
+        AtomicBoolean interruptStatusAfterWrite = new AtomicBoolean();
+        CountDownLatch writeFinished = new CountDownLatch(1);
+        Thread writer = new Thread(() -> {
+            try {
+                sendBuffer.write(new byte[10], 0, 10);
+            }
+            catch (Exception e) {
+                thrownException.set(e);
+            }
+            interruptStatusAfterWrite.set(Thread.currentThread().isInterrupted());
+            writeFinished.countDown();
+        });
+        writer.start();
+        waitUntilWaiting(writer);
+
+        // When buffer space is freed and the writer is interrupted, both before the writer has resumed
+        appendLock.lock();
+        try {
+            sendBuffer.clear();
+            sendBuffer.interruptBlockedWriter();
+        }
+        finally {
+            appendLock.unlock();
+        }
+
+        // Then
+        assertThat(writeFinished.await(1, TimeUnit.SECONDS)).isTrue();
+        assertThat(thrownException.get()).isInstanceOf(InterruptedException.class);
+        assertThat(interruptStatusAfterWrite.get()).isFalse();
     }
 
     private void waitUntilWaiting(Thread thread) throws InterruptedException {
