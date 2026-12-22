@@ -408,6 +408,7 @@ class StreamOutputStreamImpl extends StreamOutputStream implements FlowControlUp
 
     private QuicFrame createResetFrame(int maxFrameSize) {
         assert (reset == true);
+        stopFlowControl();
         return new ResetStreamFrame(quicStream.streamId, resetErrorCode, currentOffset);
     }
 
