@@ -571,10 +571,38 @@ class QuicStreamImplTest {
     }
 
     @Test
-    void afterAbortReadingInputForUnidirectionStreamStreamShouldBeClosed() throws Exception {
+    void afterAbortReadingInputForUnidirectionStreamStreamShouldBeClosedWhenFinalSizeIsKnown() throws Exception {
         // Given
         int streamId = 0x03;  // server initiated unidirectional
         quicStream = new QuicStreamImpl(streamId, role, connection, streamManager, mock(FlowControl.class));
+        quicStream.abortReading(9);
+
+        // When: the peer answers STOP_SENDING with RESET_STREAM, which gives the final size
+        quicStream.terminateStream(9, 0);
+
+        // Then
+        verify(streamManager).streamClosed(eq(quicStream.streamId));
+    }
+
+    @Test
+    void afterAbortReadingInputForUnidirectionStreamStreamShouldStayOpenUntilFinalSizeIsKnown() throws Exception {
+        // Given
+        int streamId = 0x03;  // server initiated unidirectional
+        quicStream = new QuicStreamImpl(streamId, role, connection, streamManager, mock(FlowControl.class));
+
+        // When
+        quicStream.abortReading(9);
+
+        // Then: data still in flight must still be counted and credited, so the stream stays registered
+        verify(streamManager, never()).streamClosed(anyInt());
+    }
+
+    @Test
+    void afterAbortReadingInputWithFinalSizeKnownUnidirectionStreamShouldBeClosedAtOnce() throws Exception {
+        // Given
+        int streamId = 0x03;  // server initiated unidirectional
+        quicStream = new QuicStreamImpl(streamId, role, connection, streamManager, mock(FlowControl.class));
+        quicStream.addStreamData(resurrect(new StreamFrame(streamId, 0, new byte[1000], true)));
 
         // When
         quicStream.abortReading(9);

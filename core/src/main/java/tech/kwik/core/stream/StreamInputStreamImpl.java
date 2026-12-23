@@ -31,6 +31,7 @@ import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static tech.kwik.core.QuicConstants.TransportErrorCode.FINAL_SIZE_ERROR;
 import static tech.kwik.core.QuicConstants.TransportErrorCode.FLOW_CONTROL_ERROR;
@@ -61,6 +62,8 @@ class StreamInputStreamImpl extends StreamInputStream {
     // https://www.ietf.org/archive/id/draft-ietf-quic-reliable-stream-reset-07.html
     // "... a variant of stream resets that reliably delivers the beginning of a stream up to a sender-specified offset, communicated using the RESET_STREAM_AT frame."
     private volatile boolean resetAt;
+    // See closeInputAfterAbortOnce
+    private final AtomicBoolean inputClosedAfterAbort = new AtomicBoolean(false);
     private volatile long resetAtReliableSize;
 
     public StreamInputStreamImpl(QuicStreamImpl quicStream, long receiveBufferSize, ConnectionMemoryBudget connectionMemoryBudget, Logger log) {
@@ -114,6 +117,21 @@ class StreamInputStreamImpl extends StreamInputStream {
                 long largestOffsetIncrease = Long.max(0, frame.getUpToOffset() - largestOffsetReceived);
                 largestOffsetReceived = Long.max(largestOffsetReceived, frame.getUpToOffset());
                 addMonitor.notifyAll();
+                return largestOffsetIncrease;
+            }
+        }
+        else if (closed && !aborted && !reset) {
+            // Reading was aborted, so nothing will read these bytes. Count them (the peer counts
+            // them against the connection limit) and credit them at once.
+            synchronized (addMonitor) {
+                long largestOffsetIncrease = Long.max(0, frame.getUpToOffset() - largestOffsetReceived);
+                largestOffsetReceived = Long.max(largestOffsetReceived, frame.getUpToOffset());
+                if (largestOffsetIncrease > 0) {
+                    quicStream.updateConnectionFlowControl(largestOffsetIncrease);
+                }
+                if (finalSize >= 0) {
+                    closeInputAfterAbortOnce();
+                }
                 return largestOffsetIncrease;
             }
         }
@@ -241,13 +259,35 @@ class StreamInputStreamImpl extends StreamInputStream {
         //  STOP_SENDING frame to prompt closure of the stream in the opposite direction. This typically indicates that
         //  the receiving application is no longer reading data it receives from the stream, but it is not a guarantee
         //  that incoming data will be ignored."
+        if (closed || aborted) {
+            // A second abort (or close after abort) must not credit the same bytes twice.
+            return;
+        }
         if (!receiveBuffer.allDataReceived()) {
             quicStream.connection.send(new StopSendingFrame(quicStream.quicVersion, quicStream.streamId, errorCode), this::retransmitStopInput, true);
         }
-        closed = true;
-        receiveBuffer.discardAllData();
+        boolean wasReset = reset;
+        long unread;
+        synchronized (addMonitor) {
+            // Under addMonitor, so a read that runs at the same time credits its bytes either before
+            // (and they are not counted here) or not at all.
+            closed = true;
+            unread = largestOffsetReceived - receiveBuffer.readOffset();
+            receiveBuffer.discardAllData();
+        }
         interruptBlockingReader();
-        quicStream.inputClosed();
+        if (wasReset) {
+            // terminate() already credited what the reset left unread and closed the input.
+            return;
+        }
+        if (unread > 0) {
+            quicStream.updateConnectionFlowControl(unread);
+        }
+        if (finalSize >= 0) {
+            closeInputAfterAbortOnce();
+        }
+        // else: stay registered until the FIN or RESET_STREAM gives the final size; addDataFrom and
+        // terminate credit what arrives until then and close the input.
     }
 
     private void retransmitStopInput(QuicFrame lostFrame) {
@@ -308,6 +348,18 @@ class StreamInputStreamImpl extends StreamInputStream {
             quicStream.inputClosed();
             quicStream.updateConnectionFlowControl(unusedFlowControlCredits);
         }
+        else if (closed && !aborted && !reset) {
+            // Reading was aborted; abortReading credited up to largestOffsetReceived, so credit the
+            // rest up to the final size, and close the input now that the final size is known.
+            reset = true;
+            synchronized (addMonitor) {
+                largestOffsetReceived = Long.max(largestOffsetReceived, finalSizeOfReset);
+            }
+            if (increment > 0) {
+                quicStream.updateConnectionFlowControl(increment);
+            }
+            closeInputAfterAbortOnce();
+        }
         return increment;
     }
 
@@ -359,6 +411,18 @@ class StreamInputStreamImpl extends StreamInputStream {
                 receiveBuffer.discardAllData();
             }
         }
+        else if (closed && !aborted && !reset) {
+            // Reading was aborted; credit what the reset adds up to the final size, and close the input
+            // now that the final size is known.
+            reset = true;
+            synchronized (addMonitor) {
+                largestOffsetReceived = Long.max(largestOffsetReceived, finalSizeOfReset);
+            }
+            if (largestOffsetIncrement > 0) {
+                quicStream.updateConnectionFlowControl(largestOffsetIncrement);
+            }
+            closeInputAfterAbortOnce();
+        }
         return largestOffsetIncrement;
     }
 
@@ -366,6 +430,16 @@ class StreamInputStreamImpl extends StreamInputStream {
         aborted = true;
         receiveBuffer.discardAllData();
         interruptBlockingReader();
+    }
+
+    /**
+     * After an aborted read, the input is closed once its final size is known. Only once: for a
+     * stream the peer opened, closing it lets the peer open another.
+     */
+    private void closeInputAfterAbortOnce() {
+        if (inputClosedAfterAbort.compareAndSet(false, true)) {
+            quicStream.inputClosed();
+        }
     }
 
     private void interruptBlockingReader() {
