@@ -373,18 +373,7 @@ class StreamInputStreamImpl extends StreamInputStream {
             creditConnectionUpTo(finalSize);
         }
         else if (closed && !aborted && !reset) {
-            // Reading was aborted; abortReading credited up to largestOffsetReceived, so credit the
-            // rest up to the final size, and close the input now that the final size is known.
-            reset = true;
-            receiveLock.lock();
-            try {
-                largestOffsetReceived = Long.max(largestOffsetReceived, finalSizeOfReset);
-                creditConnectionUpTo(finalSize);
-            }
-            finally {
-                receiveLock.unlock();
-            }
-            closeInputAfterAbortOnce();
+            finishAbortedReading(finalSizeOfReset);
         }
         return increment;
     }
@@ -435,20 +424,26 @@ class StreamInputStreamImpl extends StreamInputStream {
             }
         }
         else if (closed && !aborted && !reset) {
-            // Reading was aborted; credit what the reset adds up to the final size, and close the input
-            // now that the final size is known.
-            reset = true;
-            receiveLock.lock();
-            try {
-                largestOffsetReceived = Long.max(largestOffsetReceived, finalSizeOfReset);
-                creditConnectionUpTo(finalSize);
-            }
-            finally {
-                receiveLock.unlock();
-            }
-            closeInputAfterAbortOnce();
+            finishAbortedReading(finalSizeOfReset);
         }
         return largestOffsetIncrement;
+    }
+
+    /**
+     * A reset (RESET_STREAM or RESET_STREAM_AT) of a stream whose reading was aborted: nothing will read its data, so
+     * credit the connection flow control up to the final size, and close the input now that the final size is known.
+     */
+    private void finishAbortedReading(long finalSizeOfReset) {
+        reset = true;
+        receiveLock.lock();
+        try {
+            largestOffsetReceived = Long.max(largestOffsetReceived, finalSizeOfReset);
+            creditConnectionUpTo(finalSize);
+        }
+        finally {
+            receiveLock.unlock();
+        }
+        closeInputAfterAbortOnce();
     }
 
     /**
