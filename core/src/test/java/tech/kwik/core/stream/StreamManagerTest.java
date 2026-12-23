@@ -27,6 +27,7 @@ import tech.kwik.core.common.EncryptionLevel;
 import tech.kwik.core.frame.MaxDataFrame;
 import tech.kwik.core.frame.MaxStreamsFrame;
 import tech.kwik.core.frame.QuicFrame;
+import tech.kwik.core.frame.ResetStreamAtFrame;
 import tech.kwik.core.frame.ResetStreamFrame;
 import tech.kwik.core.frame.StreamFrame;
 import tech.kwik.core.impl.QuicConnectionImpl;
@@ -783,6 +784,146 @@ class StreamManagerTest {
         // the sum of totalReceivedMaxOffset and increment would overflow to a negative number.
         assertThatThrownBy(() ->
                 streamManager.process(new StreamFrame(1, 9L, new byte[1], false)))
+                .isInstanceOf(TransportError.class)
+                .extracting("errorCode").isEqualTo(FLOW_CONTROL_ERROR);
+    }
+
+    @Test
+    void whenAbortReadingUnreadDataShouldReturnConnectionFlowControlCredits() throws Exception {
+        // Given
+        Map<Integer, QuicStream> openStreams = new HashMap<>();
+        streamManager.setPeerInitiatedStreamCallback(stream -> openStreams.put(stream.getStreamId(), stream));
+        streamManager.process(new StreamFrame(3, new byte[6_000], false));
+        callbackExecutor.clockAdvanced();
+
+        // When
+        openStreams.get(3).abortReading(9);
+
+        // Then
+        verify(quicConnection)
+                .send(argThat(f -> f instanceof MaxDataFrame && ((MaxDataFrame) f).getMaxData() == 16_000),
+                        any(Consumer.class), anyBoolean());
+        assertThatCode(() -> streamManager.process(new StreamFrame(7, new byte[10_000], false)))
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> streamManager.process(new StreamFrame(7, 10_000, new byte[1], false)))
+                .isInstanceOf(TransportError.class)
+                .extracting("errorCode").isEqualTo(FLOW_CONTROL_ERROR);
+    }
+
+    @Test
+    void whenInputStreamClosedWithUnreadDataCreditsShouldBeReturned() throws Exception {
+        // Given
+        streamManager.setInitialMaxStreamsBidi(1);
+        QuicStream stream = streamManager.createStream(true);
+        streamManager.process(new StreamFrame(stream.getStreamId(), new byte[5_000], false));
+
+        // When
+        stream.getInputStream().close();
+
+        // Then
+        verify(quicConnection)
+                .send(argThat(f -> f instanceof MaxDataFrame && ((MaxDataFrame) f).getMaxData() == 15_000),
+                        any(Consumer.class), anyBoolean());
+        assertThatCode(() -> streamManager.process(new StreamFrame(3, new byte[10_000], false)))
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> streamManager.process(new StreamFrame(3, 10_000, new byte[1], false)))
+                .isInstanceOf(TransportError.class)
+                .extracting("errorCode").isEqualTo(FLOW_CONTROL_ERROR);
+    }
+
+    @Test
+    void whenAbortReadingCalledTwiceAfterPartialReadCreditsShouldNotBeDoubleCounted() throws Exception {
+        // Given
+        Map<Integer, QuicStream> openStreams = new HashMap<>();
+        streamManager.setPeerInitiatedStreamCallback(stream -> openStreams.put(stream.getStreamId(), stream));
+        streamManager.process(new StreamFrame(3, new byte[6_000], false));
+        callbackExecutor.clockAdvanced();
+        openStreams.get(3).getInputStream().read(new byte[2_000]);
+
+        // When
+        openStreams.get(3).abortReading(9);
+        openStreams.get(3).abortReading(9);
+        openStreams.get(3).getInputStream().close();
+
+        // Then
+        assertThatCode(() -> streamManager.process(new StreamFrame(7, new byte[10_000], false)))
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> streamManager.process(new StreamFrame(7, 10_000, new byte[1], false)))
+                .isInstanceOf(TransportError.class)
+                .extracting("errorCode").isEqualTo(FLOW_CONTROL_ERROR);
+    }
+
+    @Test
+    void whenStreamFramesAndResetArriveAfterAbortReadingCreditsShouldBeReturnedOnce() throws Exception {
+        // Given
+        Map<Integer, QuicStream> openStreams = new HashMap<>();
+        streamManager.setPeerInitiatedStreamCallback(stream -> openStreams.put(stream.getStreamId(), stream));
+        streamManager.process(new StreamFrame(3, 0, new byte[3_000], false));
+        callbackExecutor.clockAdvanced();
+        openStreams.get(3).getInputStream().read(new byte[1_000]);
+        openStreams.get(3).abortReading(9);
+
+        // When: in-flight data arrives after abort, followed by RESET_STREAM (and a duplicate RESET_STREAM)
+        streamManager.process(new StreamFrame(3, 3_000, new byte[2_000], false));
+        streamManager.process(new ResetStreamFrame(3, 9, 8_000));
+        streamManager.process(new ResetStreamFrame(3, 9, 8_000));
+
+        // Then: total received is 8_000 and total credit returned is 8_000 (flowControlMax == 18_000)
+        long flowControlMax = (Long) new FieldReader(streamManager, "flowControlMax").read();
+        long totalReceivedMaxOffset = (Long) new FieldReader(streamManager, "totalReceivedMaxOffset").read();
+        assertThat(totalReceivedMaxOffset).isEqualTo(8_000);
+        assertThat(flowControlMax).isEqualTo(18_000);
+        assertThatCode(() -> streamManager.process(new StreamFrame(7, new byte[10_000], false)))
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> streamManager.process(new StreamFrame(7, 10_000, new byte[1], false)))
+                .isInstanceOf(TransportError.class)
+                .extracting("errorCode").isEqualTo(FLOW_CONTROL_ERROR);
+    }
+
+    @Test
+    void whenFinalStreamFrameArrivesAfterAbortReadingCreditsShouldBeReturnedOnce() throws Exception {
+        // Given
+        Map<Integer, QuicStream> openStreams = new HashMap<>();
+        streamManager.setPeerInitiatedStreamCallback(stream -> openStreams.put(stream.getStreamId(), stream));
+        streamManager.process(new StreamFrame(3, 0, new byte[3_000], false));
+        callbackExecutor.clockAdvanced();
+        openStreams.get(3).abortReading(9);
+
+        // When: peer finishes stream before receiving STOP_SENDING
+        streamManager.process(new StreamFrame(3, 3_000, new byte[4_000], true));
+
+        // Then: total received is 7_000 and total credit returned is 7_000 (flowControlMax == 17_000)
+        long flowControlMax = (Long) new FieldReader(streamManager, "flowControlMax").read();
+        long totalReceivedMaxOffset = (Long) new FieldReader(streamManager, "totalReceivedMaxOffset").read();
+        assertThat(totalReceivedMaxOffset).isEqualTo(7_000);
+        assertThat(flowControlMax).isEqualTo(17_000);
+        assertThatCode(() -> streamManager.process(new StreamFrame(7, new byte[10_000], false)))
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> streamManager.process(new StreamFrame(7, 10_000, new byte[1], false)))
+                .isInstanceOf(TransportError.class)
+                .extracting("errorCode").isEqualTo(FLOW_CONTROL_ERROR);
+    }
+
+    @Test
+    void whenResetStreamAtArrivesAfterAbortReadingCreditsShouldBeReturnedOnce() throws Exception {
+        // Given
+        Map<Integer, QuicStream> openStreams = new HashMap<>();
+        streamManager.setPeerInitiatedStreamCallback(stream -> openStreams.put(stream.getStreamId(), stream));
+        streamManager.process(new StreamFrame(3, 0, new byte[2_000], false));
+        callbackExecutor.clockAdvanced();
+        openStreams.get(3).abortReading(9);
+
+        // When
+        streamManager.process(new ResetStreamAtFrame(3, 9, 6_000, 1_000));
+
+        // Then
+        long flowControlMax = (Long) new FieldReader(streamManager, "flowControlMax").read();
+        long totalReceivedMaxOffset = (Long) new FieldReader(streamManager, "totalReceivedMaxOffset").read();
+        assertThat(totalReceivedMaxOffset).isEqualTo(6_000);
+        assertThat(flowControlMax).isEqualTo(16_000);
+        assertThatCode(() -> streamManager.process(new StreamFrame(7, new byte[10_000], false)))
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> streamManager.process(new StreamFrame(7, 10_000, new byte[1], false)))
                 .isInstanceOf(TransportError.class)
                 .extracting("errorCode").isEqualTo(FLOW_CONTROL_ERROR);
     }
