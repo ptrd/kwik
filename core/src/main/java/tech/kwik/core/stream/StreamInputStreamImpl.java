@@ -57,6 +57,9 @@ class StreamInputStreamImpl extends StreamInputStream {
     private final long receiverMaxDataIncrement;
     private long largestOffsetReceived;
     private long receiverFlowControlLimit;
+    // Bytes of this stream already credited to the connection flow control: the bytes read, plus the bytes that
+    // will never be read (because of a reset or an abort). Once the stream is done, this equals its final size.
+    private long connectionCredited;
     private volatile boolean aborted;
     private volatile long finalSize = -1;
     // https://www.ietf.org/archive/id/draft-ietf-quic-reliable-stream-reset-07.html
@@ -126,9 +129,7 @@ class StreamInputStreamImpl extends StreamInputStream {
             synchronized (addMonitor) {
                 long largestOffsetIncrease = Long.max(0, frame.getUpToOffset() - largestOffsetReceived);
                 largestOffsetReceived = Long.max(largestOffsetReceived, frame.getUpToOffset());
-                if (largestOffsetIncrease > 0) {
-                    quicStream.updateConnectionFlowControl(largestOffsetIncrease);
-                }
+                creditConnectionUpTo(largestOffsetReceived);
                 if (finalSize >= 0) {
                     closeInputAfterAbortOnce();
                 }
@@ -267,21 +268,21 @@ class StreamInputStreamImpl extends StreamInputStream {
             quicStream.connection.send(new StopSendingFrame(quicStream.quicVersion, quicStream.streamId, errorCode), this::retransmitStopInput, true);
         }
         boolean wasReset = reset;
-        long unread;
         synchronized (addMonitor) {
             // Under addMonitor, so a read that runs at the same time credits its bytes either before
-            // (and they are not counted here) or not at all.
+            // (and they are not credited again here) or not at all.
             closed = true;
-            unread = largestOffsetReceived - receiveBuffer.readOffset();
             receiveBuffer.discardAllData();
+            if (!wasReset) {
+                // Nothing will read the rest: credit all that is counted (up to the final size when known; after a
+                // RESET_STREAM_AT that is what is left of its reliable part, as it credited the bytes above it).
+                creditConnectionUpTo(finalSize >= 0 ? finalSize : largestOffsetReceived);
+            }
         }
         interruptBlockingReader();
         if (wasReset) {
             // terminate() already credited what the reset left unread and closed the input.
             return;
-        }
-        if (unread > 0) {
-            quicStream.updateConnectionFlowControl(unread);
         }
         if (finalSize >= 0) {
             closeInputAfterAbortOnce();
@@ -301,6 +302,7 @@ class StreamInputStreamImpl extends StreamInputStream {
     private void updateAllowedFlowControl(int bytesRead) {
         // Slide flow control window forward (with as many bytes as are read)
         receiverFlowControlLimit += bytesRead;
+        connectionCredited += bytesRead;
         quicStream.updateConnectionFlowControl(bytesRead);
         // Avoid sending flow control updates with every single read; check diff with last send max data
         if (receiverFlowControlLimit - lastCommunicatedMaxData > receiverMaxDataIncrement) {
@@ -341,12 +343,12 @@ class StreamInputStreamImpl extends StreamInputStream {
         }
         if (!aborted && !closed && !reset) {
             reset = true;
-            // Determine number of bytes that will not be read by the application (due to the reset), but that do occupy space in the flow control window.
-            long unusedFlowControlCredits = finalSize - receiveBuffer.readOffset();
             receiveBuffer.discardAllData();
             interruptBlockingReader();
             quicStream.inputClosed();
-            quicStream.updateConnectionFlowControl(unusedFlowControlCredits);
+            // The bytes that will not be read by the application (due to the reset), but that do occupy space in the
+            // flow control window.
+            creditConnectionUpTo(finalSize);
         }
         else if (closed && !aborted && !reset) {
             // Reading was aborted; abortReading credited up to largestOffsetReceived, so credit the
@@ -354,9 +356,7 @@ class StreamInputStreamImpl extends StreamInputStream {
             reset = true;
             synchronized (addMonitor) {
                 largestOffsetReceived = Long.max(largestOffsetReceived, finalSizeOfReset);
-            }
-            if (increment > 0) {
-                quicStream.updateConnectionFlowControl(increment);
+                creditConnectionUpTo(finalSize);
             }
             closeInputAfterAbortOnce();
         }
@@ -395,13 +395,10 @@ class StreamInputStreamImpl extends StreamInputStream {
 
             receiveBuffer.discardDataBeyond(reliableSize);
 
-            // Return flow control credits for bytes above reliableSize that were counted but won't be consumed.
-            if (finalSizeOfReset > reliableSize) {
-                long unusedBytes = finalSizeOfReset - Long.max(reliableSize, receiveBuffer.readOffset());
-                if (unusedBytes > 0) {
-                    quicStream.updateConnectionFlowControl((int) unusedBytes);
-                }
-            }
+            // Return flow control credits for bytes above the reliable size that were counted but won't be consumed:
+            // all of the final size, but for the reliable bytes still to be read (which reads credit).
+            long stillToRead = Long.max(0, resetAtReliableSize - receiveBuffer.readOffset());
+            creditConnectionUpTo(finalSizeOfReset - stillToRead);
 
             // If the application has already read past reliableSize, signal the reset immediately.
             if (receiveBuffer.readOffset() >= resetAtReliableSize) {
@@ -417,13 +414,23 @@ class StreamInputStreamImpl extends StreamInputStream {
             reset = true;
             synchronized (addMonitor) {
                 largestOffsetReceived = Long.max(largestOffsetReceived, finalSizeOfReset);
-            }
-            if (largestOffsetIncrement > 0) {
-                quicStream.updateConnectionFlowControl(largestOffsetIncrement);
+                creditConnectionUpTo(finalSize);
             }
             closeInputAfterAbortOnce();
         }
         return largestOffsetIncrement;
+    }
+
+    /**
+     * Credits the connection flow control with what this stream has not credited yet of its first [total] bytes, so
+     * that no byte is credited twice, whichever of read, reset, reset-at and abort credit it.
+     */
+    private void creditConnectionUpTo(long total) {
+        long owed = total - connectionCredited;
+        if (owed > 0) {
+            connectionCredited = total;
+            quicStream.updateConnectionFlowControl(owed);
+        }
     }
 
     void abort() {
