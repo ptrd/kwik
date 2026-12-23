@@ -46,6 +46,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -984,6 +985,64 @@ class StreamManagerTest {
         long totalReceivedMaxOffset = (Long) new FieldReader(streamManager, "totalReceivedMaxOffset").read();
         assertThat(totalReceivedMaxOffset).isEqualTo(8_000);
         assertThat(flowControlMax).isEqualTo(18_000);
+    }
+
+    @Test
+    void whenAbortReadingRacesResetStreamCreditsShouldBeReturnedOnceAndInputClosedOnce() throws Exception {
+        int runs = 20_000;
+        AtomicInteger wrong = new AtomicInteger();
+        AtomicReference<String> firstWrong = new AtomicReference<>();
+        // Two threads that start each run at the same instant: spinning on the run number, not woken from a wait
+        AtomicInteger go = new AtomicInteger(-1);
+        AtomicInteger done = new AtomicInteger();
+        AtomicReference<QuicStream> stream = new AtomicReference<>();
+        Thread application = new Thread(() -> {
+            for (int run = 0; run < runs; run++) {
+                while (go.get() < run) { Thread.onSpinWait(); }
+                stream.get().abortReading(9);
+                done.incrementAndGet();
+            }
+        });
+        Thread receiver = new Thread(() -> {
+            for (int run = 0; run < runs; run++) {
+                while (go.get() < run) { Thread.onSpinWait(); }
+                try {
+                    streamManager.process(new ResetStreamFrame(3, 9, 2_000));
+                }
+                catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+                done.incrementAndGet();
+            }
+        });
+        application.start();
+        receiver.start();
+        for (int run = 0; run < runs; run++) {
+            // Given: a fresh connection with 1_000 of a stream's bytes received and unread
+            init();
+            Map<Integer, QuicStream> openStreams = new HashMap<>();
+            streamManager.setPeerInitiatedStreamCallback(s -> openStreams.put(s.getStreamId(), s));
+            streamManager.process(new StreamFrame(3, 0, new byte[1_000], false));
+            callbackExecutor.clockAdvanced();
+            stream.set(openStreams.get(3));
+            int streamLimitBefore = (Integer) new FieldReader(streamManager, "currentUnidirectionalStreamIdLimit").read();
+
+            // When: the application aborts reading while a RESET_STREAM (final size 2_000) is processed
+            done.set(0);
+            go.set(run);
+            while (done.get() < 2) { Thread.onSpinWait(); }
+
+            // Then: 2_000 bytes credited (flowControlMax == 12_000), and the stream closed once (one more stream allowed)
+            long flowControlMax = (Long) new FieldReader(streamManager, "flowControlMax").read();
+            int streamLimitAfter = (Integer) new FieldReader(streamManager, "currentUnidirectionalStreamIdLimit").read();
+            if (flowControlMax != 12_000 || streamLimitAfter - streamLimitBefore != 4) {
+                wrong.incrementAndGet();
+                firstWrong.compareAndSet(null, "run " + run + ": flowControlMax " + flowControlMax + ", stream id limit raised by " + (streamLimitAfter - streamLimitBefore));
+            }
+        }
+        application.join();
+        receiver.join();
+        assertThat(wrong.get()).as("runs of %d that credited or closed wrong; first: %s", runs, firstWrong.get()).isEqualTo(0);
     }
     //endregion
 
