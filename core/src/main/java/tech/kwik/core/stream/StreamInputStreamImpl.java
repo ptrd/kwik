@@ -31,7 +31,10 @@ import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static tech.kwik.core.QuicConstants.TransportErrorCode.FINAL_SIZE_ERROR;
 import static tech.kwik.core.QuicConstants.TransportErrorCode.FLOW_CONTROL_ERROR;
@@ -52,7 +55,10 @@ class StreamInputStreamImpl extends StreamInputStream {
     private volatile boolean reset;
     private volatile Thread blockingReaderThread;
     private final ReceiveBuffer receiveBuffer;
-    private final Object addMonitor = new Object();
+    // Guards the receive buffer and the flow control state that reading, receiving and closing change
+    private final ReentrantLock receiveLock = new ReentrantLock();
+    // Signalled (under receiveLock) when data is added, for a reader waiting for it
+    private final Condition dataAdded = receiveLock.newCondition();
     private long lastCommunicatedMaxData;
     private final long receiverMaxDataIncrement;
     private long largestOffsetReceived;
@@ -111,7 +117,8 @@ class StreamInputStreamImpl extends StreamInputStream {
         }
 
         if (!aborted && !closed && !reset) {
-            synchronized (addMonitor) {
+            receiveLock.lock();
+            try {
                 if (frame.getUpToOffset() > receiverFlowControlLimit) {
                     log.error("Flow control error on stream " + quicStream.streamId + ": frame up to offset " + frame.getUpToOffset() + " exceeds flow control limit " + receiverFlowControlLimit);
                     throw new TransportError(FLOW_CONTROL_ERROR);
@@ -119,14 +126,18 @@ class StreamInputStreamImpl extends StreamInputStream {
                 receiveBuffer.add(frame);
                 long largestOffsetIncrease = Long.max(0, frame.getUpToOffset() - largestOffsetReceived);
                 largestOffsetReceived = Long.max(largestOffsetReceived, frame.getUpToOffset());
-                addMonitor.notifyAll();
+                dataAdded.signalAll();
                 return largestOffsetIncrease;
+            }
+            finally {
+                receiveLock.unlock();
             }
         }
         else if (closed && !aborted && !reset) {
             // Reading was aborted, so nothing will read these bytes. Count them (the peer counts
             // them against the connection limit) and credit them at once.
-            synchronized (addMonitor) {
+            receiveLock.lock();
+            try {
                 long largestOffsetIncrease = Long.max(0, frame.getUpToOffset() - largestOffsetReceived);
                 largestOffsetReceived = Long.max(largestOffsetReceived, frame.getUpToOffset());
                 creditConnectionUpTo(largestOffsetReceived);
@@ -134,6 +145,9 @@ class StreamInputStreamImpl extends StreamInputStream {
                     closeInputAfterAbortOnce();
                 }
                 return largestOffsetIncrease;
+            }
+            finally {
+                receiveLock.unlock();
             }
         }
         else {
@@ -195,7 +209,8 @@ class StreamInputStreamImpl extends StreamInputStream {
                     throw new StreamClosedException(aborted ? "Connection closed" : closed ? "Stream closed" : "Stream reset by peer");
                 }
 
-                synchronized (addMonitor) {
+                receiveLock.lock();
+                try {
                     int bytesRead = receiveBuffer.read(ByteBuffer.wrap(buffer, offset, len));
                     if (bytesRead > 0) {
                         updateAllowedFlowControl(bytesRead);
@@ -215,11 +230,14 @@ class StreamInputStreamImpl extends StreamInputStream {
 
                     // Nothing read: block until bytes can be read, read timeout or abort
                     try {
-                        addMonitor.wait(waitPeriod);
+                        dataAdded.await(waitPeriod, TimeUnit.MILLISECONDS);
                     }
                     catch (InterruptedException e) {
                         // Nothing to do here: read will be abort in next loop iteration with IOException
                     }
+                }
+                finally {
+                    receiveLock.unlock();
                 }
 
                 if (receiveBuffer.bytesAvailable() == 0) {
@@ -268,8 +286,9 @@ class StreamInputStreamImpl extends StreamInputStream {
             quicStream.connection.send(new StopSendingFrame(quicStream.quicVersion, quicStream.streamId, errorCode), this::retransmitStopInput, true);
         }
         boolean wasReset = reset;
-        synchronized (addMonitor) {
-            // Under addMonitor, so a read that runs at the same time credits its bytes either before
+        receiveLock.lock();
+        try {
+            // Under receiveLock, so a read that runs at the same time credits its bytes either before
             // (and they are not credited again here) or not at all.
             closed = true;
             receiveBuffer.discardAllData();
@@ -278,6 +297,9 @@ class StreamInputStreamImpl extends StreamInputStream {
                 // RESET_STREAM_AT that is what is left of its reliable part, as it credited the bytes above it).
                 creditConnectionUpTo(finalSize >= 0 ? finalSize : largestOffsetReceived);
             }
+        }
+        finally {
+            receiveLock.unlock();
         }
         interruptBlockingReader();
         if (wasReset) {
@@ -354,9 +376,13 @@ class StreamInputStreamImpl extends StreamInputStream {
             // Reading was aborted; abortReading credited up to largestOffsetReceived, so credit the
             // rest up to the final size, and close the input now that the final size is known.
             reset = true;
-            synchronized (addMonitor) {
+            receiveLock.lock();
+            try {
                 largestOffsetReceived = Long.max(largestOffsetReceived, finalSizeOfReset);
                 creditConnectionUpTo(finalSize);
+            }
+            finally {
+                receiveLock.unlock();
             }
             closeInputAfterAbortOnce();
         }
@@ -412,9 +438,13 @@ class StreamInputStreamImpl extends StreamInputStream {
             // Reading was aborted; credit what the reset adds up to the final size, and close the input
             // now that the final size is known.
             reset = true;
-            synchronized (addMonitor) {
+            receiveLock.lock();
+            try {
                 largestOffsetReceived = Long.max(largestOffsetReceived, finalSizeOfReset);
                 creditConnectionUpTo(finalSize);
+            }
+            finally {
+                receiveLock.unlock();
             }
             closeInputAfterAbortOnce();
         }
