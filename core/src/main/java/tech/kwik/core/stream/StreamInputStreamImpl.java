@@ -71,9 +71,9 @@ class StreamInputStreamImpl extends StreamInputStream {
     // https://www.ietf.org/archive/id/draft-ietf-quic-reliable-stream-reset-07.html
     // "... a variant of stream resets that reliably delivers the beginning of a stream up to a sender-specified offset, communicated using the RESET_STREAM_AT frame."
     private volatile boolean resetAt;
+    private volatile long resetAtReliableSize;
     // See closeInputAfterAbortOnce
     private final AtomicBoolean inputClosedAfterAbort = new AtomicBoolean(false);
-    private volatile long resetAtReliableSize;
 
     public StreamInputStreamImpl(QuicStreamImpl quicStream, long receiveBufferSize, ConnectionMemoryBudget connectionMemoryBudget, Logger log) {
         this.quicStream = quicStream;
