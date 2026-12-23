@@ -927,6 +927,64 @@ class StreamManagerTest {
                 .isInstanceOf(TransportError.class)
                 .extracting("errorCode").isEqualTo(FLOW_CONTROL_ERROR);
     }
+
+    @Test
+    void whenAbortReadingFollowsResetStreamAtCreditsShouldBeReturnedOnce() throws Exception {
+        // Given: 5_000 bytes received, then RESET_STREAM_AT with final size 8_000 and reliable size 1_000; RESET_STREAM_AT has already credited the 7_000 bytes above the reliable size
+        Map<Integer, QuicStream> openStreams = new HashMap<>();
+        streamManager.setPeerInitiatedStreamCallback(stream -> openStreams.put(stream.getStreamId(), stream));
+        streamManager.process(new StreamFrame(3, 0, new byte[5_000], false));
+        callbackExecutor.clockAdvanced();
+        streamManager.process(new ResetStreamAtFrame(3, 9, 8_000, 1_000));
+
+        // When
+        openStreams.get(3).abortReading(9);
+
+        // Then: total received is 8,000 and total credit returned is 8,000 (flowControlMax == 18,000)
+        long flowControlMax = (Long) new FieldReader(streamManager, "flowControlMax").read();
+        long totalReceivedMaxOffset = (Long) new FieldReader(streamManager, "totalReceivedMaxOffset").read();
+        assertThat(totalReceivedMaxOffset).isEqualTo(8_000);
+        assertThat(flowControlMax).isEqualTo(18_000);
+    }
+
+    @Test
+    void whenAbortReadingFollowsResetStreamAtBeforeReliableDataArrivedCreditsShouldBeReturnedOnce() throws Exception {
+        // Given: only 500 of the 1_000 reliable bytes received when RESET_STREAM_AT (final size 8_000) arrives
+        Map<Integer, QuicStream> openStreams = new HashMap<>();
+        streamManager.setPeerInitiatedStreamCallback(stream -> openStreams.put(stream.getStreamId(), stream));
+        streamManager.process(new StreamFrame(3, 0, new byte[500], false));
+        callbackExecutor.clockAdvanced();
+        streamManager.process(new ResetStreamAtFrame(3, 9, 8_000, 1_000));
+
+        // When
+        openStreams.get(3).abortReading(9);
+
+        // Then: total received is 8,000 and total credit returned is 8,000 (flowControlMax == 18,000)
+        long flowControlMax = (Long) new FieldReader(streamManager, "flowControlMax").read();
+        long totalReceivedMaxOffset = (Long) new FieldReader(streamManager, "totalReceivedMaxOffset").read();
+        assertThat(totalReceivedMaxOffset).isEqualTo(8_000);
+        assertThat(flowControlMax).isEqualTo(18_000);
+    }
+
+    @Test
+    void whenAbortReadingFollowsResetStreamAtAndPartialReadCreditsShouldBeReturnedOnce() throws Exception {
+        // Given: 5_000 bytes received and 600 of them read, then RESET_STREAM_AT with final size 8_000 and reliable size 1_000
+        Map<Integer, QuicStream> openStreams = new HashMap<>();
+        streamManager.setPeerInitiatedStreamCallback(stream -> openStreams.put(stream.getStreamId(), stream));
+        streamManager.process(new StreamFrame(3, 0, new byte[5_000], false));
+        callbackExecutor.clockAdvanced();
+        openStreams.get(3).getInputStream().read(new byte[600]);
+        streamManager.process(new ResetStreamAtFrame(3, 9, 8_000, 1_000));
+
+        // When
+        openStreams.get(3).abortReading(9);
+
+        // Then: total received is 8,000 and total credit returned is 8,000 (flowControlMax == 18,000)
+        long flowControlMax = (Long) new FieldReader(streamManager, "flowControlMax").read();
+        long totalReceivedMaxOffset = (Long) new FieldReader(streamManager, "totalReceivedMaxOffset").read();
+        assertThat(totalReceivedMaxOffset).isEqualTo(8_000);
+        assertThat(flowControlMax).isEqualTo(18_000);
+    }
     //endregion
 
     //region memory limit
