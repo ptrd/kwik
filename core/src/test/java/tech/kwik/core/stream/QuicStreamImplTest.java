@@ -577,7 +577,7 @@ class QuicStreamImplTest {
         quicStream = new QuicStreamImpl(streamId, role, connection, streamManager, mock(FlowControl.class));
         quicStream.abortReading(9);
 
-        // When: the peer answers STOP_SENDING with RESET_STREAM, which gives the final size
+        // When
         quicStream.terminateStream(9, 0);
 
         // Then
@@ -593,7 +593,7 @@ class QuicStreamImplTest {
         // When
         quicStream.abortReading(9);
 
-        // Then: data still in flight must still be counted and credited, so the stream stays registered
+        // Then
         verify(streamManager, never()).streamClosed(anyInt());
     }
 
