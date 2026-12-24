@@ -48,6 +48,7 @@ class StreamInputStreamImpl extends StreamInputStream {
     private final QuicStreamImpl quicStream;
     private final Logger log;
     private volatile boolean closed;
+    private boolean inputClosed;
     private volatile boolean reset;
     private volatile Thread blockingReaderThread;
     private final ReceiveBuffer receiveBuffer;
@@ -101,11 +102,13 @@ class StreamInputStreamImpl extends StreamInputStream {
             if (frame.getUpToOffset() < largestOffsetReceived) {
                 throw new TransportError(FINAL_SIZE_ERROR);
             }
-            finalSize = frame.getUpToOffset();
         }
 
-        if (!aborted && !closed && !reset) {
-            synchronized (addMonitor) {
+        synchronized (addMonitor) {
+            if (frame.isFinal()) {
+                finalSize = frame.getUpToOffset();
+            }
+            if (!aborted && !closed && !reset) {
                 if (frame.getUpToOffset() > receiverFlowControlLimit) {
                     log.error("Flow control error on stream " + quicStream.streamId + ": frame up to offset " + frame.getUpToOffset() + " exceeds flow control limit " + receiverFlowControlLimit);
                     throw new TransportError(FLOW_CONTROL_ERROR);
@@ -116,9 +119,20 @@ class StreamInputStreamImpl extends StreamInputStream {
                 addMonitor.notifyAll();
                 return largestOffsetIncrease;
             }
-        }
-        else {
-            return 0;
+            else if (closed && !aborted && !reset) {
+                long largestOffsetIncrease = Long.max(0, frame.getUpToOffset() - largestOffsetReceived);
+                largestOffsetReceived = Long.max(largestOffsetReceived, frame.getUpToOffset());
+                if (largestOffsetIncrease > 0) {
+                    quicStream.updateConnectionFlowControl(largestOffsetIncrease);
+                }
+                if (finalSize >= 0) {
+                    closeInputOnce();
+                }
+                return largestOffsetIncrease;
+            }
+            else {
+                return 0;
+            }
         }
     }
 
@@ -183,7 +197,7 @@ class StreamInputStreamImpl extends StreamInputStream {
                         if (resetAt && !reset && receiveBuffer.readOffset() >= resetAtReliableSize) {
                             // All reliable data has been delivered; now signal the reset.
                             reset = true;
-                            quicStream.inputClosed();
+                            closeInputOnce();
                             receiveBuffer.discardAllData();
                         }
                         return bytesRead;
@@ -221,7 +235,7 @@ class StreamInputStreamImpl extends StreamInputStream {
     }
 
     private void allDataRead() {
-        quicStream.inputClosed();
+        closeInputOnce();
     }
 
     @Override
@@ -241,13 +255,30 @@ class StreamInputStreamImpl extends StreamInputStream {
         //  STOP_SENDING frame to prompt closure of the stream in the opposite direction. This typically indicates that
         //  the receiving application is no longer reading data it receives from the stream, but it is not a guarantee
         //  that incoming data will be ignored."
-        if (!receiveBuffer.allDataReceived()) {
-            quicStream.connection.send(new StopSendingFrame(quicStream.quicVersion, quicStream.streamId, errorCode), this::retransmitStopInput, true);
+        synchronized (addMonitor) {
+            if (closed || aborted) {
+                return;
+            }
+            if (!receiveBuffer.allDataReceived()) {
+                quicStream.connection.send(new StopSendingFrame(quicStream.quicVersion, quicStream.streamId, errorCode), this::retransmitStopInput, true);
+            }
+            closed = true;
+            if (!reset) {
+                long limit = resetAt ? resetAtReliableSize : largestOffsetReceived;
+                long unread = Long.max(0, limit - receiveBuffer.readOffset());
+                if (resetAt) {
+                    reset = true;
+                }
+                if (unread > 0) {
+                    quicStream.updateConnectionFlowControl(unread);
+                }
+                if (finalSize >= 0) {
+                    closeInputOnce();
+                }
+            }
+            receiveBuffer.discardAllData();
         }
-        closed = true;
-        receiveBuffer.discardAllData();
         interruptBlockingReader();
-        quicStream.inputClosed();
     }
 
     private void retransmitStopInput(QuicFrame lostFrame) {
@@ -294,21 +325,32 @@ class StreamInputStreamImpl extends StreamInputStream {
             //  even after a stream is closed."
             throw new TransportError(FINAL_SIZE_ERROR);
         }
-        long increment = finalSizeOfReset - largestOffsetReceived;
+        synchronized (addMonitor) {
+            long increment = finalSizeOfReset - largestOffsetReceived;
 
-        if (finalSize < 0) {
-            finalSize = finalSizeOfReset;
+            if (finalSize < 0) {
+                finalSize = finalSizeOfReset;
+            }
+            if (!aborted && !closed && !reset) {
+                reset = true;
+                largestOffsetReceived = Long.max(largestOffsetReceived, finalSizeOfReset);
+                // Determine number of bytes that will not be read by the application (due to the reset), but that do occupy space in the flow control window.
+                long unusedFlowControlCredits = finalSize - receiveBuffer.readOffset();
+                receiveBuffer.discardAllData();
+                interruptBlockingReader();
+                closeInputOnce();
+                quicStream.updateConnectionFlowControl(unusedFlowControlCredits);
+            }
+            else if (closed && !aborted && !reset) {
+                reset = true;
+                largestOffsetReceived = Long.max(largestOffsetReceived, finalSizeOfReset);
+                if (increment > 0) {
+                    quicStream.updateConnectionFlowControl(increment);
+                }
+                closeInputOnce();
+            }
+            return increment;
         }
-        if (!aborted && !closed && !reset) {
-            reset = true;
-            // Determine number of bytes that will not be read by the application (due to the reset), but that do occupy space in the flow control window.
-            long unusedFlowControlCredits = finalSize - receiveBuffer.readOffset();
-            receiveBuffer.discardAllData();
-            interruptBlockingReader();
-            quicStream.inputClosed();
-            quicStream.updateConnectionFlowControl(unusedFlowControlCredits);
-        }
-        return increment;
     }
 
     long terminateAt(long errorCode, long finalSizeOfReset, long reliableSize) throws TransportError {
@@ -326,46 +368,63 @@ class StreamInputStreamImpl extends StreamInputStream {
             throw new TransportError(FRAME_ENCODING_ERROR, "RESET_STREAM_AT: Reliable Size exceeds Final Size");
         }
 
-        long largestOffsetIncrement = 0;
-        if (finalSize < 0) {
-            finalSize = finalSizeOfReset;
-            largestOffsetIncrement = finalSize - largestOffsetReceived;
-        }
-
-        if (!aborted && !closed && !reset) {
-            // https://www.ietf.org/archive/id/draft-ietf-quic-reliable-stream-reset-07.html#section-5.2
-            // "When receiving a RESET_STREAM_AT frame with a lower Reliable Size, the receiver only needs to provide
-            //  data up the lower Reliable Size to the application. "
-            if (!resetAt || reliableSize < resetAtReliableSize) {
-                resetAtReliableSize = reliableSize;
-                resetAt = true;
+        synchronized (addMonitor) {
+            long largestOffsetIncrement = 0;
+            if (finalSize < 0) {
+                finalSize = finalSizeOfReset;
+                largestOffsetIncrement = finalSize - largestOffsetReceived;
             }
 
-            receiveBuffer.discardDataBeyond(reliableSize);
+            if (!aborted && !closed && !reset) {
+                // https://www.ietf.org/archive/id/draft-ietf-quic-reliable-stream-reset-07.html#section-5.2
+                // "When receiving a RESET_STREAM_AT frame with a lower Reliable Size, the receiver only needs to provide
+                //  data up the lower Reliable Size to the application. "
+                if (!resetAt || reliableSize < resetAtReliableSize) {
+                    resetAtReliableSize = reliableSize;
+                    resetAt = true;
+                }
 
-            // Return flow control credits for bytes above reliableSize that were counted but won't be consumed.
-            if (finalSizeOfReset > reliableSize) {
-                long unusedBytes = finalSizeOfReset - Long.max(reliableSize, receiveBuffer.readOffset());
-                if (unusedBytes > 0) {
-                    quicStream.updateConnectionFlowControl((int) unusedBytes);
+                receiveBuffer.discardDataBeyond(reliableSize);
+
+                // Return flow control credits for bytes above reliableSize that were counted but won't be consumed.
+                if (finalSizeOfReset > reliableSize) {
+                    long unusedBytes = finalSizeOfReset - Long.max(reliableSize, receiveBuffer.readOffset());
+                    if (unusedBytes > 0) {
+                        quicStream.updateConnectionFlowControl((int) unusedBytes);
+                    }
+                }
+
+                // If the application has already read past reliableSize, signal the reset immediately.
+                if (receiveBuffer.readOffset() >= resetAtReliableSize) {
+                    reset = true;
+                    interruptBlockingReader();
+                    closeInputOnce();
+                    receiveBuffer.discardAllData();
                 }
             }
-
-            // If the application has already read past reliableSize, signal the reset immediately.
-            if (receiveBuffer.readOffset() >= resetAtReliableSize) {
+            else if (closed && !aborted && !reset) {
                 reset = true;
-                interruptBlockingReader();
-                quicStream.inputClosed();
-                receiveBuffer.discardAllData();
+                largestOffsetReceived = Long.max(largestOffsetReceived, finalSizeOfReset);
+                if (largestOffsetIncrement > 0) {
+                    quicStream.updateConnectionFlowControl(largestOffsetIncrement);
+                }
+                closeInputOnce();
             }
+            return largestOffsetIncrement;
         }
-        return largestOffsetIncrement;
     }
 
     void abort() {
         aborted = true;
         receiveBuffer.discardAllData();
         interruptBlockingReader();
+    }
+
+    private void closeInputOnce() {
+        if (!inputClosed) {
+            inputClosed = true;
+            quicStream.inputClosed();
+        }
     }
 
     private void interruptBlockingReader() {

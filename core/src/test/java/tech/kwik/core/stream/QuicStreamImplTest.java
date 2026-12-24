@@ -571,10 +571,38 @@ class QuicStreamImplTest {
     }
 
     @Test
-    void afterAbortReadingInputForUnidirectionStreamStreamShouldBeClosed() throws Exception {
+    void afterAbortReadingInputForUnidirectionStreamStreamShouldBeClosedWhenFinalSizeIsKnown() throws Exception {
         // Given
         int streamId = 0x03;  // server initiated unidirectional
         quicStream = new QuicStreamImpl(streamId, role, connection, streamManager, mock(FlowControl.class));
+        quicStream.abortReading(9);
+
+        // When
+        quicStream.terminateStream(9, 0);
+
+        // Then
+        verify(streamManager).streamClosed(eq(quicStream.streamId));
+    }
+
+    @Test
+    void afterAbortReadingInputForUnidirectionStreamStreamShouldStayOpenUntilFinalSizeIsKnown() throws Exception {
+        // Given
+        int streamId = 0x03;  // server initiated unidirectional
+        quicStream = new QuicStreamImpl(streamId, role, connection, streamManager, mock(FlowControl.class));
+
+        // When
+        quicStream.abortReading(9);
+
+        // Then
+        verify(streamManager, never()).streamClosed(anyInt());
+    }
+
+    @Test
+    void afterAbortReadingInputWithFinalSizeKnownUnidirectionStreamShouldBeClosedAtOnce() throws Exception {
+        // Given
+        int streamId = 0x03;  // server initiated unidirectional
+        quicStream = new QuicStreamImpl(streamId, role, connection, streamManager, mock(FlowControl.class));
+        quicStream.addStreamData(resurrect(new StreamFrame(streamId, 0, new byte[1000], true)));
 
         // When
         quicStream.abortReading(9);
